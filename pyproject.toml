@@ -16,6 +16,7 @@ cad = "cadcode.cli:main"
 
 [dependency-groups]
 dev = [
+    "basedpyright>=1.40.3",
     "nicegui>=4.2.0",
     "ocp-viewer>=1.4.0",
     "ocp-vscode>=4.4.0",

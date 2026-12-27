@@ -25,13 +25,15 @@ from cadcode.part import PartParams
 
 
 class Params(PartParams):
-    width: float = Field(40, gt=0, description="Size along the bend")
-    base_length: float = Field(40, gt=0, description="Base leg, from the outside corner")
-    wall_height: float = Field(40, gt=0, description="Wall leg, from the outside corner")
-    thickness: float = Field(5, gt=0, description="Thickness of both legs")
-    bend_fillet: float = Field(4, gt=0, description="Inside bend radius")
-    screw: str = Field("M4-0.7", description="Screw size as <diameter>-<pitch>")
-    hole_spacing: float = Field(22, gt=0, description="Hole centre distance, along the width")
+    width: float = Field(default=40, gt=0, description="Size along the bend")
+    base_length: float = Field(default=40, gt=0, description="Base leg, from the outside corner")
+    wall_height: float = Field(default=40, gt=0, description="Wall leg, from the outside corner")
+    thickness: float = Field(default=5, gt=0, description="Thickness of both legs")
+    bend_fillet: float = Field(default=4, gt=0, description="Inside bend radius")
+    screw: str = Field(default="M4-0.7", description="Screw size as <diameter>-<pitch>")
+    hole_spacing: float = Field(
+        default=22, gt=0, description="Hole centre distance, along the width"
+    )
 
     @property
     def cap_screw(self) -> SocketHeadCapScrew:
@@ -76,6 +78,7 @@ def build(p: Params) -> Part:
         for face in (base_top, wall_face):
             with Locations(face), GridLocations(0, p.hole_spacing, 1, 2):
                 ClearanceHole(screw, depth=p.thickness, counter_sunk=False, mode=Mode.SUBTRACT)
+    assert bracket.part is not None  # the boxes above made it
     return bracket.part
 
 

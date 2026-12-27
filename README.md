@@ -1,6 +1,6 @@
 # cadcode
 
-Configurable mechanical parts, modelled in [build123d](https://build123d.readthedocs.io). All lengths are in mm.
+Configurable mechanical parts, modeled in [build123d](https://build123d.readthedocs.io). All lengths are in mm.
 
 ## Use
 
@@ -18,12 +18,9 @@ uv run cad app                                  # tweak and export in the browse
 Files are named after the parameters you changed, so variants don't overwrite each other.
 Set `CADCODE_OUT` to export somewhere else, such as a Windows folder under `/mnt/c`.
 
-`cad app` serves <http://localhost:8080>, with a form generated from each part's `Params` and a live
-preview. Exports arrive as browser downloads. Refresh the page after editing a part's code.
-The app is for one tab at a time: the preview follows the tab opened last.
+`cad app` serves <http://localhost:8080>, with a form generated from each part's `Params` and a live preview. Exports arrive as browser downloads. Refresh the page after editing a part's code. The app is for one tab at a time: the preview follows the tab opened last.
 
-Git hooks lint and format on commit, and run the tests on push. To run them by hand:
-`uv run pre-commit run --all-files` and `uv run pytest`.
+Git hooks lint, format and type-check on commit, and run the tests on push. To run them by hand: `uv run pre-commit run --all-files` and `uv run pytest`.
 
 ## Preview
 
@@ -37,7 +34,7 @@ Either:
 Create `src/cadcode/parts/<name>.py` with:
 
 - a docstring: what the part is, then where its datum (origin) sits
-- `class Params(PartParams)`: every dimension, with a default, a unit-free description and limits
+- `class Params(PartParams)`: every dimension, with a `default=` (the type checker needs the keyword), a unit-free description and limits
 - `build(p: Params) -> Part`
 - optionally `VARIANTS`: a list of other `Params` to test, such as the extremes you expect to use
 
