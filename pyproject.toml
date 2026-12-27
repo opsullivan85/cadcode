@@ -1,0 +1,43 @@
+[project]
+name = "cadcode"
+version = "0.1.0"
+description = "Configurable mechanical parts, modelled in build123d"
+readme = "README.md"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    # bd-warehouse caps build123d, so it decides which build123d we get.
+    "bd-warehouse>=0.4.0",
+    "build123d>=0.13.0",
+    "pydantic>=2",
+]
+
+[project.scripts]
+cad = "cadcode.cli:main"
+
+[dependency-groups]
+dev = [
+    "nicegui>=4.2.0",
+    "ocp-viewer>=1.4.0",
+    "ocp-vscode>=4.4.0",
+    "pre-commit>=4.7.0",
+    "pytest>=9",
+    "ruff>=0.17",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.uv]
+# The CAD wheels link against ordinary system libraries, which a Nix-built
+# Python can't find. Always use uv's own interpreter.
+python-preference = "only-managed"
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

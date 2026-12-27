@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+# Generated geometry: rebuild with `uv run cad build <part>`
+/out/
+# FreeCAD backups
+*.FCStd1
+*.FCBak
