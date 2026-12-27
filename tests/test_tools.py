@@ -11,7 +11,7 @@ from build123d import Box, BuildPart, Location, export_brep
 from pydantic import Field, ValidationError
 
 from cadcode import app
-from cadcode.compare import REFERENCES, compare, load_reference
+from cadcode.compare import REFERENCES, Comparison, compare, load_reference
 from cadcode.export import MAX_STEM, export, file_stem, params_record
 from cadcode.part import PartParams, changed_params, load_part, make_params, part_names, walk_params
 from cadcode.select import edge_at, face_at
@@ -48,6 +48,13 @@ def test_compare_finds_missing_and_extra_material():
     assert not result.matches()
     assert (result.missing_volume, result.extra_volume) == pytest.approx((100, 100))
     assert "MISMATCH" in result.report()
+
+
+def test_compare_distrusts_overlapping_solids_with_nothing_in_common():
+    a, b = Box(10, 10, 10), Box(10, 10, 10)
+    failed = Comparison(1000, 1000, a.solids(), b.solids(), True, boxes_overlap=True)
+    assert not failed.reliable()
+    assert compare(a, b.moved(Location((20, 0, 0)))).reliable()
 
 
 def test_compare_reads_a_step_file(tmp_path):

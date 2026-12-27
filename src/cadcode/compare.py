@@ -16,6 +16,7 @@ class Comparison:
     missing: list[Solid]  # in the reference, not in the part
     extra: list[Solid]  # in the part, not in the reference
     reference_valid: bool
+    boxes_overlap: bool
 
     @property
     def missing_volume(self) -> float:
@@ -26,7 +27,14 @@ class Comparison:
         return sum(solid.volume for solid in self.extra)
 
     def reliable(self, tolerance: float = TOLERANCE_MM3) -> bool:
-        """Whether the booleans add up. A broken one can otherwise look like a match."""
+        """Whether the booleans can be believed. A broken one fails quietly."""
+        # Overlapping solids with nothing in common: the kernel gave up.
+        nothing_common = (
+            self.missing_volume >= 0.999 * self.reference_volume
+            and self.extra_volume >= 0.999 * self.part_volume
+        )
+        if nothing_common and self.boxes_overlap:
+            return False
         common_from_reference = self.reference_volume - self.missing_volume
         common_from_part = self.part_volume - self.extra_volume
         return abs(common_from_reference - common_from_part) <= tolerance
@@ -49,7 +57,9 @@ class Comparison:
         if not self.reference_valid:
             lines.append("warning: the reference is not a valid solid")
         if not self.reliable(tolerance):
-            lines.append("warning: the volumes don't add up, so a boolean operation failed")
+            lines.append(
+                "warning: a boolean operation failed, so don't trust the differences above"
+            )
         lines.append("match" if self.matches(tolerance) else "MISMATCH")
         return "\n".join(lines)
 
@@ -61,12 +71,17 @@ def _difference(a: Compound | Solid, b: Compound | Solid) -> list[Solid]:
 
 
 def compare(part: Compound | Solid, reference: Compound | Solid) -> Comparison:
+    a, b = part.bounding_box(), reference.bounding_box()
+    overlap = all(lo < hi for lo, hi in zip(a.min, b.max, strict=True)) and all(
+        lo < hi for lo, hi in zip(b.min, a.max, strict=True)
+    )
     return Comparison(
         part_volume=part.volume,
         reference_volume=reference.volume,
         missing=_difference(reference, part),
         extra=_difference(part, reference),
         reference_valid=reference.is_valid,
+        boxes_overlap=overlap,
     )
 
 
