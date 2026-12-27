@@ -6,7 +6,9 @@ silently move a fillet to the wrong edge. These raise instead.
 
 from typing import Any
 
-from build123d import Builder, Edge, Face, Shape, VectorLike
+from build123d import Edge, Face, VectorLike
+from build123d.build_common import Builder
+from build123d.topology import Shape
 
 TOLERANCE_MM = 0.01
 
@@ -16,7 +18,7 @@ def _only_at[S: Shape[Any]](found: list[S], point: VectorLike, kind: str, tolera
     hits = [shape for distance, shape in near if distance <= tolerance]
     if len(hits) == 1:
         return hits[0]
-    where = tuple(round(float(c), 3) for c in point)  # pyright: ignore[reportArgumentType, reportGeneralTypeIssues]
+    where = tuple(round(float(c), 3) for c in point)
     if hits:
         raise ValueError(f"{len(hits)} {kind}s at {where}: pick a point away from their ends")
     nearest = min((distance for distance, _ in near), default=float("inf"))

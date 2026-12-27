@@ -6,7 +6,8 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from build123d import Part, Shape
+from build123d import Part
+from build123d.topology import Shape
 from numpy.typing import NDArray
 from OCP.OCP.BRepGProp import BRepGProp
 from OCP.OCP.GProp import GProp_GProps
@@ -55,7 +56,7 @@ def open_edges(triangles: Triangles) -> int:
     start, end = ids.ravel(), np.roll(ids, -1, axis=1).ravel()
     edges, counts = np.unique(start * size + end, return_counts=True)
     twins = edges % size * size + edges // size
-    return int(np.sum((counts != 1) | ~np.isin(twins, edges[counts == 1])))
+    return int(np.count_nonzero((counts != 1) | ~np.isin(twins, edges[counts == 1])))
 
 
 def problems(part: Part, triangles: Triangles | None = None) -> list[str]:
@@ -67,7 +68,8 @@ def problems(part: Part, triangles: Triangles | None = None) -> list[str]:
         found.append(f"{count} separate solids")
     shortest = min(part.edges(), key=lambda edge: edge.length)
     if shortest.length <= MIN_EDGE_MM:
-        where = ", ".join(f"{c:.2f}" for c in shortest.center())
+        at = shortest.center()
+        where = f"{at.X:.2f}, {at.Y:.2f}, {at.Z:.2f}"
         found.append(f"sliver edge, {shortest.length:.3f} mm long at ({where})")
     if count := open_edges(mesh(part) if triangles is None else triangles):
         found.append(f"mesh isn't watertight: {count} open edges")

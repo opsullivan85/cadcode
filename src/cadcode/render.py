@@ -5,9 +5,11 @@ from typing import Any
 
 import numpy as np
 import pyvista as pv
-from build123d import Align, Box, Compound, GeomType, Part, Pos, Shape
+from build123d import Align, Box, Compound, GeomType, Part, Pos
+from build123d.topology import Shape
 
 from cadcode.assembly import COLORS
+from cadcode.shapes import as_part, children_of
 
 type Point = tuple[float, float, float]
 
@@ -39,7 +41,7 @@ def cut(shape: Shape[Any], axis: str, at: float) -> Part | None:
     if at <= low[index]:
         return None
     if at >= high[index]:
-        return Part(shape.wrapped)
+        return as_part(shape)
     low, high = [c - 1 for c in low], [c + 1 for c in high]
     high[index] = at
     size = [b - a for a, b in zip(low, high, strict=True)]
@@ -50,7 +52,8 @@ def cut(shape: Shape[Any], axis: str, at: float) -> Part | None:
 
 def _faces(shape: Shape[Any]) -> pv.PolyData:
     corners, triangles = shape.tessellate(MESH_TOLERANCE_MM, MESH_ANGLE_RAD)
-    return pv.PolyData.from_regular_faces(np.array([tuple(c) for c in corners]), triangles)
+    faces = np.insert(np.array(triangles), 0, 3, axis=1)  # each starts with its corner count
+    return pv.PolyData(np.array([(c.X, c.Y, c.Z) for c in corners]), faces=faces.ravel())
 
 
 def _edges(shape: Shape[Any]) -> pv.PolyData:
@@ -102,7 +105,8 @@ def render(
     """
     if unknown := [v for v in views if v not in VIEWS]:
         raise ValueError(f"unknown view {unknown[0]!r}; available: {', '.join(VIEWS)}")
-    parts = list(shape.children) if isinstance(shape, Compound) and shape.children else [shape]
+    children = children_of(shape) if isinstance(shape, Compound) else []
+    parts: list[Shape[Any]] = [*children] or [shape]
     views = views or (SECTION_VIEWS[section[0]] if section else DEFAULT_VIEWS)
     drawn: list[tuple[str, str, pv.PolyData, pv.PolyData]] = []
     for index, part in enumerate(parts):
@@ -115,10 +119,10 @@ def render(
     box = np.array([bounds for _, _, faces, _ in drawn for bounds in _corners(faces)])
     columns = min(2, len(views))
     rows = -(-len(views) // columns)
-    plotter = pv.Plotter(
+    plotter: Any = pv.Plotter(
         off_screen=True, shape=(rows, columns), window_size=[PANEL_PX * columns, PANEL_PX * rows]
     )
-    plotter.set_background("white")  # pyright: ignore[reportArgumentType]
+    plotter.set_background("white")
     for index, view in enumerate(views):
         plotter.subplot(*divmod(index, columns))
         for _, color, faces, edges in drawn:

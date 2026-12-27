@@ -7,7 +7,7 @@ import pytest
 from .changed import affected_parts, changed_files, part_sources
 
 
-def pytest_addoption(parser):
+def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption(
         "--changed",
         nargs="?",

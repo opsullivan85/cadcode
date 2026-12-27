@@ -3,9 +3,10 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-from build123d import Compound, ShapeList, Solid, import_step
+from build123d import Compound, Solid, import_step
 
 from cadcode.checks import exact_volume
+from cadcode.shapes import solids_in
 
 TOLERANCE_MM3 = 1.0
 REFERENCES = Path("tests/references")  # <part>.step here is checked by the tests
@@ -66,12 +67,6 @@ class Comparison:
         return "\n".join(lines)
 
 
-def _difference(a: Compound | Solid, b: Compound | Solid) -> list[Solid]:
-    result = a - b
-    shapes = result if isinstance(result, ShapeList) else [result]
-    return [solid for shape in shapes if shape is not None for solid in shape.solids()]
-
-
 def compare(part: Compound | Solid, reference: Compound | Solid) -> Comparison:
     a, b = part.bounding_box(), reference.bounding_box()
     overlap = all(lo < hi for lo, hi in zip(a.min, b.max, strict=True)) and all(
@@ -80,8 +75,8 @@ def compare(part: Compound | Solid, reference: Compound | Solid) -> Comparison:
     return Comparison(
         part_volume=exact_volume(part),
         reference_volume=exact_volume(reference),
-        missing=_difference(reference, part),
-        extra=_difference(part, reference),
+        missing=solids_in(reference - part),
+        extra=solids_in(part - reference),
         reference_valid=reference.is_valid,
         boxes_overlap=overlap,
     )

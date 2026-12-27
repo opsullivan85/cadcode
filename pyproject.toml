@@ -43,3 +43,20 @@ select = ["E", "F", "I", "UP", "B"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.basedpyright]
+typeCheckingMode = "strict"
+# Our code is typed strictly. These have types, but incomplete ones: values of theirs whose
+# type is unknown aren't reported. Libraries with no types get a stub in `typings/` instead.
+allowedUntypedLibraries = ["build123d", "nicegui", "pyvista"]
+# Errors in basedpyright's default mode that "strict", which comes from pyright, leaves out.
+reportImplicitAbstractClass = "error"
+reportImplicitRelativeImport = "error"
+reportImportCycles = "error"
+reportInvalidCast = "error"
+reportMissingSuperCall = "error"
+reportUninitializedInstanceVariable = "error"
+reportUnsafeMultipleInheritance = "error"
+# An ignore comment has to name its rule, and go once it isn't needed.
+reportIgnoreCommentWithoutRule = "error"
+reportUnnecessaryTypeIgnoreComment = "error"

@@ -28,6 +28,12 @@ Set `CADCODE_OUT` to export somewhere else, such as a Windows folder under `/mnt
 
 Git hooks lint, format and type-check on commit, and run the tests on push. To run them by hand: `uv run pre-commit run --all-files` and `uv run pytest`.
 
+Our own code is strictly typed, tests included. Libraries that aren't are dealt with once, for the whole project:
+
+- If a library has types, but incomplete ones, add it to `allowedUntypedLibraries` in `pyproject.toml`.
+- If it has none, declare what we use from it in a stub in `typings/`. Anything not declared there is an error, so add names as you need them.
+- If an unknown type still gets through, convert it in one typed helper, as `cadcode.shapes` does for build123d, rather than with ignore comments.
+
 Building and checking every part gets slow, so the push hook and CI run `pytest --changed`, which checks only the parts a change can affect: those whose module or reference file changed, and parts that import them. A change to shared code or dependencies still checks them all, as does every push to `main`. `uv run pytest` always checks everything.
 
 ## Preview

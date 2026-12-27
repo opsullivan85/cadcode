@@ -15,7 +15,8 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from build123d import Shape, export_step, import_brep
+from build123d import Vector, export_step, import_brep
+from build123d.topology import Shape
 
 # Properties that describe what a feature does.
 FEATURE_PROPERTIES = (
@@ -49,8 +50,8 @@ CONSTRAINTS = {6: "Distance", 7: "DistanceX", 8: "DistanceY", 9: "Angle", 11: "R
 }
 
 
-def vector(values: object) -> str:
-    return "(" + ", ".join(f"{float(v):.3f}" for v in values) + ")"  # pyright: ignore[reportArgumentType, reportGeneralTypeIssues]
+def vector(v: Vector) -> str:
+    return f"({v.X:.3f}, {v.Y:.3f}, {v.Z:.3f})"
 
 
 def describe(shape: Shape[Any]) -> str:
@@ -62,7 +63,7 @@ def describe(shape: Shape[Any]) -> str:
 
 def value_of(prop: ET.Element) -> str:
     """A property's content on one line."""
-    parts = []
+    parts: list[str] = []
     for element in prop.iter():
         if element is prop:
             continue
@@ -87,7 +88,7 @@ def is_identity(prop: ET.Element) -> bool:
 
 
 def sketch_lines(properties: ET.Element) -> list[str]:
-    lines = []
+    lines: list[str] = []
     for index, geometry in enumerate(
         properties.iterfind(".//Property[@name='Geometry']//Geometry")
     ):
@@ -139,7 +140,7 @@ class Project:
         link = prop.find("LinkSub")
         if link is None or (shape := self.shape(link.get("value", ""))) is None:
             return []
-        lines = []
+        lines: list[str] = []
         for sub in link.iter("Sub"):
             name = sub.get("value", "")
             for prefix, found in (("Edge", shape.edges), ("Face", shape.faces)):

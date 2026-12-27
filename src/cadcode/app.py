@@ -27,6 +27,7 @@ from cadcode.part import (
     part_names,
     walk_params,
 )
+from cadcode.shapes import as_part
 
 HOST = "127.0.0.1"  # this machine only (WSL forwards it to Windows)
 VIEWER_CONNECT_S = 0.5  # the viewer drops models sent before its page has connected
@@ -38,7 +39,7 @@ def field_input(name: str, field: FieldInfo, default: Any) -> Any:
         control = ui.switch(name, value=default)
     elif get_origin(field.annotation) is Literal:
         control = ui.select(list(get_args(field.annotation)), label=name, value=default)
-    elif field.annotation in (int, float):
+    elif field.annotation is int or field.annotation is float:
         control = ui.number(name, value=default).props("debounce=300")
     else:
         control = ui.input(name, value=str(default)).props("debounce=300")
@@ -86,7 +87,7 @@ def build_and_show(
     except Exception as error:  # the kernel raises all sorts for impossible geometry
         return Failed(f"build failed: {error}", {})
     changed = [f"-s {shlex.quote(f'{k}={v}')}" for k, v in changed_params(params).items()]
-    result = Part(part.wrapped)  # a fresh wrapper: the builder's history can't be pickled
+    result = as_part(part)  # a fresh wrapper: the builder's history can't be pickled
     result.label = name
     command = " ".join(["uv run cad build", name, *changed])
     return Built(result, file_stem(name, params), params_record(name, params), command)

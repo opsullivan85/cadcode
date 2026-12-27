@@ -14,9 +14,11 @@ from itertools import combinations
 from types import ModuleType
 from typing import Any
 
-from build123d import Color, Compound, Part, Shape, ShapeList
+from build123d import Color, Compound, Part
+from build123d.topology import Shape
 
 from cadcode.checks import exact_volume
+from cadcode.shapes import as_part, children_of, solids_in
 
 COLORS = ("lightsteelblue", "salmon", "goldenrod", "mediumseagreen", "plum", "sandybrown")
 COLLISION_MM3 = 0.001  # less than this is parts touching, plus rounding
@@ -29,7 +31,7 @@ def assemble(**parts: Shape[Any]) -> Compound:
     children: list[Part] = []
     for label, shape in parts.items():
         # A fresh wrapper, so that one part can be used more than once.
-        child = Part(shape.wrapped)
+        child = as_part(shape)
         child.label = label
         child.color = Color(COLORS[len(children) % len(COLORS)])
         children.append(child)
@@ -52,15 +54,11 @@ def build_assembly(module: ModuleType, name: str, params: Any) -> Compound:
 
 def overlap(a: Shape[Any], b: Shape[Any]) -> float:
     """The volume two shapes share, in mm³."""
-    common = a & b
-    if common is None:
-        return 0
-    shapes = common if isinstance(common, ShapeList) else [common]
-    return sum(exact_volume(solid) for shape in shapes for solid in shape.solids())
+    return sum(exact_volume(solid) for solid in solids_in(a & b))
 
 
 def collisions(assembly: Compound) -> Iterator[tuple[str, str, float]]:
     """Pairs of parts that overlap, and by how much in mm³."""
-    for a, b in combinations(assembly.children, 2):
+    for a, b in combinations(children_of(assembly), 2):
         if (volume := overlap(a, b)) > COLLISION_MM3:
             yield a.label, b.label, volume

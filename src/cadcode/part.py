@@ -4,7 +4,7 @@ import importlib
 import pkgutil
 from collections.abc import Iterator, Mapping
 from types import ModuleType
-from typing import Any
+from typing import Any, cast
 
 from pydantic import BaseModel, ConfigDict
 from pydantic.fields import FieldInfo
@@ -46,11 +46,12 @@ def make_params[P: PartParams](params_type: type[P], overrides: Mapping[str, Any
     values = params_type().model_dump()
     for key, value in overrides.items():
         *groups, leaf = key.split(".")
-        target = values
+        target: dict[str, Any] = values
         for group in groups:
-            target = target.get(group)
-            if not isinstance(target, dict):
+            inner = target.get(group)
+            if not isinstance(inner, dict):
                 raise ValueError(f"unknown parameter {key!r}")
+            target = cast("dict[str, Any]", inner)
         if isinstance(target.get(leaf), dict):
             raise ValueError(f"{key!r} is a group: set {key}.<name>")
         target[leaf] = value  # an unknown leaf is rejected by validation

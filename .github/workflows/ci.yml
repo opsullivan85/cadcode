@@ -14,7 +14,7 @@ jobs:
       - run: uv sync --locked
       - run: uv run ruff check
       - run: uv run ruff format --check
-      - run: uv run basedpyright --level error
+      - run: uv run basedpyright
       # Pushes to main check every part. Elsewhere, only what the push or PR changes;
       # if the base commit can't be found, that is every part too.
       - name: pytest
