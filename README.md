@@ -25,6 +25,8 @@ Set `CADCODE_OUT` to export somewhere else, such as a Windows folder under `/mnt
 
 Git hooks lint, format and type-check on commit, and run the tests on push. To run them by hand: `uv run pre-commit run --all-files` and `uv run pytest`.
 
+Building and checking every part gets slow, so the push hook and CI run `pytest --changed`, which checks only the parts a change can affect: those whose module or reference file changed, and parts that import them. A change to shared code or dependencies still checks them all, as does every push to `main`. `uv run pytest` always checks everything.
+
 ## Preview
 
 Either:

@@ -42,6 +42,22 @@ def open_edges(triangles):
     return sum(n != 1 or edges[b, a] != 1 for (a, b), n in edges.items())
 
 
+def manifold_meshes(path):
+    """Whether each mesh in a 3MF file is watertight, according to lib3mf.
+
+    `Mesher.read` would also turn the mesh back into a solid, which takes far longer
+    than the check: over half a minute for a large part.
+    """
+    mesher = Mesher()
+    assert mesher.model is not None
+    mesher.model.QueryReader("3mf").ReadFromFile(str(path))
+    meshes = mesher.model.GetMeshObjects()
+    result = []
+    while meshes.MoveNext():
+        result.append(meshes.GetCurrentMeshObject().IsManifoldAndOriented())
+    return result
+
+
 def test_part_is_one_valid_solid(part):
     assert part.is_valid
     assert len(part.solids()) == 1
@@ -67,9 +83,7 @@ def test_stl_is_watertight(part, tmp_path):
 
 def test_3mf_is_watertight(part, tmp_path):
     export(part, tmp_path / "part.3mf")
-    mesher = Mesher()
-    mesher.read(tmp_path / "part.3mf")
-    assert [mesh.IsManifoldAndOriented() for mesh in mesher.meshes] == [True]
+    assert manifold_meshes(tmp_path / "part.3mf") == [True]
 
 
 def test_open_edges_spots_a_hole(tmp_path):

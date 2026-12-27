@@ -8,9 +8,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # to see what changed
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --locked
       - run: uv run ruff check
       - run: uv run ruff format --check
       - run: uv run basedpyright --level error
-      - run: uv run pytest
+      # Pushes to main check every part. Elsewhere, only what the push or PR changes;
+      # if the base commit can't be found, that is every part too.
+      - name: pytest
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            uv run pytest
+          else
+            uv run pytest --changed="$BASE"
+          fi
