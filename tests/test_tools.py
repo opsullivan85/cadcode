@@ -116,9 +116,10 @@ def test_app_builds_something_it_can_send_between_processes(monkeypatch, tmp_pat
     assert isinstance(result, app.Built)
     assert result.command == "uv run cad build l_bracket -s width=50.0"
     export(pickle.loads(pickle.dumps(result)).part, tmp_path / "part.step")
-    message = app.build_and_show("l_bracket", {"width": -1}, 0, app.Camera.KEEP)
-    assert isinstance(message, str)
-    assert message.startswith("width: ")
+    failed = app.build_and_show("l_bracket", {"width": -1}, 0, app.Camera.KEEP)
+    assert isinstance(failed, app.Failed)
+    assert failed.message.startswith("width: ")
+    assert list(failed.fields) == ["width"]
 
 
 def test_freecad_dump_reports_variables_and_selected_edges(tmp_path):

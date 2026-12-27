@@ -12,6 +12,7 @@ from typing import Any, Literal, NamedTuple, get_args, get_origin
 from build123d import Part
 from fastapi.responses import RedirectResponse
 from nicegui import app, run, ui
+from nicegui.elements.mixins.validation_element import ValidationElement
 from ocp_vscode import Camera, show
 from pydantic import ValidationError
 from pydantic.fields import FieldInfo
@@ -52,10 +53,15 @@ class Built(NamedTuple):
     command: str
 
 
+class Failed(NamedTuple):
+    message: str
+    fields: dict[str, str]  # what's wrong with particular parameters, by dotted name
+
+
 def build_and_show(
     name: str, values: dict[str, Any], viewer_port: int, camera: Camera
-) -> Built | str:
-    """Build a part and send it to the viewer. Returns a message if it can't be built.
+) -> Built | Failed:
+    """Build a part and send it to the viewer. Returns why, if it can't be built.
 
     Runs in a worker process, so a slow build doesn't freeze the page.
     """
@@ -66,14 +72,17 @@ def build_and_show(
         part.label = name
         show(part, names=[name], port=viewer_port, reset_camera=camera)
     except ValidationError as error:
-        return "\n".join(
-            ": ".join(
-                filter(None, [".".join(map(str, e["loc"])), e["msg"].removeprefix("Value error, ")])
-            )
-            for e in error.errors()
-        )
+        lines: list[str] = []
+        fields: dict[str, str] = {}
+        for e in error.errors():
+            key = ".".join(map(str, e["loc"]))  # empty for a check across parameters
+            message = e["msg"].removeprefix("Value error, ")
+            lines.append(f"{key}: {message}" if key else message)
+            if key:
+                fields[key] = message
+        return Failed("\n".join(lines), fields)
     except Exception as error:  # the kernel raises all sorts for impossible geometry
-        return f"build failed: {error}"
+        return Failed(f"build failed: {error}", {})
     changed = [f"-s {shlex.quote(f'{k}={v}')}" for k, v in changed_params(params).items()]
     result = Part(part.wrapped)  # a fresh wrapper: the builder's history can't be pickled
     result.label = name
@@ -100,6 +109,20 @@ def part_page(name: str, viewer_port: int) -> None:
     pending: list[Camera] = []  # a build that the form is waiting for
     running = False
 
+    def show_busy(busy: bool) -> None:
+        building.set_visibility(busy)
+        progress.set_visibility(busy)
+
+    def show_result(result: Built | Failed) -> None:
+        failed = isinstance(result, Failed)
+        errors = result.fields if isinstance(result, Failed) else {}
+        for key, control in controls.items():
+            if isinstance(control, ValidationElement):
+                control.error = errors.get(key)
+        failure.set_visibility(failed)
+        problem.set_text(result.message if isinstance(result, Failed) else "")
+        command.set_text(result.command if isinstance(result, Built) else "")
+
     async def rebuild(camera: Camera = Camera.KEEP) -> None:
         nonlocal running
         if Camera.RESET in pending:
@@ -111,8 +134,10 @@ def part_page(name: str, viewer_port: int) -> None:
         if running:
             return  # the running loop picks this up
         running = True
-        result: Built | str = ""
-        spinner.set_visibility(True)
+        result: Built | Failed = Failed("", {})
+        failure.set_visibility(False)
+        command.set_text("")
+        show_busy(True)
         try:
             while pending:  # edits made during a build collapse into one more
                 values = {key: control.value for key, control in controls.items()}
@@ -120,47 +145,65 @@ def part_page(name: str, viewer_port: int) -> None:
                 try:
                     result = await run.cpu_bound(build_and_show, name, values, viewer_port, camera)
                 except Exception as error:  # such as the kernel crashing the worker
-                    result = f"build failed: {error}"
+                    result = Failed(f"build failed: {error}", {})
         finally:
             running = False
-            spinner.set_visibility(False)
+            show_busy(False)
         if isinstance(result, Built):
             built.append(result)
-        problem.set_text(result if isinstance(result, str) else "")
-        command.set_text(result.command if isinstance(result, Built) else "")
+        show_result(result)
         for button in buttons:
             button.set_enabled(bool(built))
 
-    async def download(suffix: str) -> None:
+    async def download(button: ui.button, suffix: str) -> None:
         latest = built[0]
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / f"{latest.stem}.{suffix}"
-            await run.cpu_bound(export, latest.part, path)
-            ui.download.content(path.read_bytes(), path.name)
-        if latest.record:
-            ui.download.content(latest.record, f"{latest.stem}.json")
+        button.props("loading")
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / f"{latest.stem}.{suffix}"
+                await run.cpu_bound(export, latest.part, path)
+                ui.download.content(path.read_bytes(), path.name)
+            if latest.record:
+                ui.download.content(latest.record, f"{latest.stem}.json")
+        except Exception as error:
+            ui.notify(f"{suffix} export failed: {error}", type="negative")
+        finally:
+            button.props(remove="loading")
 
     ui.query(".nicegui-content").classes("p-0")
     with ui.row(wrap=False).classes("w-full h-screen gap-0"):
-        with ui.column().classes("w-80 h-full p-4 overflow-auto shrink-0"):
-            ui.select(
-                part_names(),
-                label="Part",
-                value=name,
-                on_change=lambda e: ui.navigate.to(f"/{e.value}"),
-            ).classes("w-full")
-            controls = parameter_form(module.Params())
-            problem = ui.label().classes("text-negative whitespace-pre-line")
-            spinner = ui.spinner()
-            spinner.set_visibility(False)
-            with ui.row():
-                buttons = [
-                    ui.button(suffix, on_click=lambda _, s=suffix: download(s))
-                    for suffix in FORMATS
-                ]
-            command = ui.label().classes("font-mono text-xs select-all break-all")
-        viewer = ui.element("iframe").props(f'src="http://localhost:{viewer_port}/viewer"')
-        viewer.classes("grow h-full border-0")
+        with ui.column(wrap=False).classes("w-80 h-full gap-0 shrink-0"):
+            with ui.column(wrap=False).classes("w-full grow min-h-0 p-4 overflow-auto"):
+                ui.select(
+                    part_names(),
+                    label="Part",
+                    value=name,
+                    on_change=lambda e: ui.navigate.to(f"/{e.value}"),
+                ).classes("w-full")
+                controls = parameter_form(module.Params())
+            # Outside the scrolling form, so that feedback is always in view.
+            with ui.column().classes("w-full p-4 border-t"):
+                with ui.row().classes("items-center") as building:
+                    ui.spinner()
+                    ui.label("Updating preview…")
+                with ui.column().classes(
+                    "w-full gap-1 p-2 rounded bg-red-1 text-negative max-h-48 overflow-auto"
+                ) as failure:
+                    ui.label("Build failed").classes("text-bold")
+                    problem = ui.label().classes("whitespace-pre-line break-words w-full")
+                    ui.label("The preview shows the last successful build.").classes("text-xs")
+                failure.set_visibility(False)
+                with ui.row():
+                    buttons = [ui.button(suffix) for suffix in FORMATS]
+                    for button, suffix in zip(buttons, FORMATS, strict=True):
+                        button.on_click(lambda _, b=button, s=suffix: download(b, s))
+                        button.set_enabled(False)  # until there's a build to export
+                command = ui.label().classes("font-mono text-xs select-all break-all")
+        with ui.column().classes("grow h-full relative gap-0"):
+            viewer = ui.element("iframe").props(f'src="http://localhost:{viewer_port}/viewer"')
+            viewer.classes("w-full h-full border-0")
+            progress = ui.linear_progress(show_value=False).props("indeterminate")
+            progress.classes("absolute top-0 left-0")
 
     for control in controls.values():
         control.on_value_change(lambda: rebuild())
