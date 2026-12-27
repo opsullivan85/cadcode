@@ -17,6 +17,7 @@ from ocp_vscode import Camera, show
 from pydantic import ValidationError
 from pydantic.fields import FieldInfo
 
+from cadcode.assembly import assemblies, build_assembly
 from cadcode.export import FORMATS, export, file_stem, params_record
 from cadcode.part import (
     PartParams,
@@ -59,9 +60,9 @@ class Failed(NamedTuple):
 
 
 def build_and_show(
-    name: str, values: dict[str, Any], viewer_port: int, camera: Camera
+    name: str, values: dict[str, Any], viewer_port: int, camera: Camera, assembly: str = ""
 ) -> Built | Failed:
-    """Build a part and send it to the viewer. Returns why, if it can't be built.
+    """Build a part, and show it or one of its assemblies. Returns why, if it can't be built.
 
     Runs in a worker process, so a slow build doesn't freeze the page.
     """
@@ -70,7 +71,8 @@ def build_and_show(
         params = make_params(module.Params, values)
         part = module.build(params)
         part.label = name
-        show(part, names=[name], port=viewer_port, reset_camera=camera)
+        shown = build_assembly(module, assembly, params) if assembly else part
+        show(shown, names=[shown.label], port=viewer_port, reset_camera=camera)
     except ValidationError as error:
         lines: list[str] = []
         fields: dict[str, str] = {}
@@ -143,7 +145,9 @@ def part_page(name: str, viewer_port: int) -> None:
                 values = {key: control.value for key, control in controls.items()}
                 camera = pending.pop()
                 try:
-                    result = await run.cpu_bound(build_and_show, name, values, viewer_port, camera)
+                    result = await run.cpu_bound(
+                        build_and_show, name, values, viewer_port, camera, shown.value
+                    )
                 except Exception as error:  # such as the kernel crashing the worker
                     result = Failed(f"build failed: {error}", {})
         finally:
@@ -180,6 +184,14 @@ def part_page(name: str, viewer_port: int) -> None:
                     value=name,
                     on_change=lambda e: ui.navigate.to(f"/{e.value}"),
                 ).classes("w-full")
+                # Only the preview changes: exports are always of the part alone.
+                shown = ui.select(
+                    {"": "The part alone", **{a: a for a in assemblies(module)}},
+                    label="Preview",
+                    value="",
+                    on_change=lambda: rebuild(Camera.RESET),
+                ).classes("w-full")
+                shown.set_visibility(bool(assemblies(module)))
                 controls = parameter_form(module.Params())
             # Outside the scrolling form, so that feedback is always in view.
             with ui.column().classes("w-full p-4 border-t"):

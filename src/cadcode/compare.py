@@ -5,6 +5,8 @@ from pathlib import Path
 
 from build123d import Compound, ShapeList, Solid, import_step
 
+from cadcode.checks import exact_volume
+
 TOLERANCE_MM3 = 1.0
 REFERENCES = Path("tests/references")  # <part>.step here is checked by the tests
 
@@ -20,11 +22,11 @@ class Comparison:
 
     @property
     def missing_volume(self) -> float:
-        return sum(solid.volume for solid in self.missing)
+        return sum(exact_volume(solid) for solid in self.missing)
 
     @property
     def extra_volume(self) -> float:
-        return sum(solid.volume for solid in self.extra)
+        return sum(exact_volume(solid) for solid in self.extra)
 
     def reliable(self, tolerance: float = TOLERANCE_MM3) -> bool:
         """Whether the booleans can be believed. A broken one fails quietly."""
@@ -48,12 +50,12 @@ class Comparison:
             f"reference  {self.reference_volume:14.2f} mm³",
         ]
         for label, solids in (("missing", self.missing), ("extra", self.extra)):
-            lines.append(f"{label:10} {sum(s.volume for s in solids):14.2f} mm³")
-            for solid in sorted(solids, key=lambda s: -s.volume)[:5]:
+            lines.append(f"{label:10} {sum(map(exact_volume, solids)):14.2f} mm³")
+            for solid in sorted(solids, key=exact_volume, reverse=True)[:5]:
                 box = solid.bounding_box()
-                if solid.volume > tolerance / 10:
+                if (volume := exact_volume(solid)) > tolerance / 10:
                     lo, hi = (", ".join(f"{c:.2f}" for c in v) for v in (box.min, box.max))
-                    lines.append(f"    {solid.volume:.2f} mm³ from ({lo}) to ({hi})")
+                    lines.append(f"    {volume:.2f} mm³ from ({lo}) to ({hi})")
         if not self.reference_valid:
             lines.append("warning: the reference is not a valid solid")
         if not self.reliable(tolerance):
@@ -76,8 +78,8 @@ def compare(part: Compound | Solid, reference: Compound | Solid) -> Comparison:
         lo < hi for lo, hi in zip(b.min, a.max, strict=True)
     )
     return Comparison(
-        part_volume=part.volume,
-        reference_volume=reference.volume,
+        part_volume=exact_volume(part),
+        reference_volume=exact_volume(reference),
         missing=_difference(reference, part),
         extra=_difference(part, reference),
         reference_valid=reference.is_valid,

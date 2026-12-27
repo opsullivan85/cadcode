@@ -14,6 +14,9 @@ uv run cad build l_bracket -s width=60 -f stl   # change a parameter, pick a for
 uv run cad show l_bracket                       # preview (viewer must be running)
 uv run cad app                                  # tweak and export in the browser
 uv run cad diff l_bracket old.step              # compare a part with another CAD tool's export
+uv run cad render l_bracket                     # draw it from several sides, to out/render/
+uv run cad check l_bracket                      # check geometry, overhangs and assemblies
+uv run cad sweep l_bracket                      # nudge each parameter, to find what breaks it
 ```
 
 Files are named after the parameters you changed, so variants don't overwrite each other. If that name would be too long, it ends in a hash instead, and a `.json` file beside the export lists the parameters.
@@ -34,6 +37,23 @@ Either:
 - **VS Code:** install the "OCP CAD Viewer" extension in WSL, not just in Windows, and open the viewer.
 - **Browser:** run `uv run python -m ocp_viewer` and open <http://localhost:3939/viewer>. This works from a Windows browser too.
 
+## Inspect a part
+
+`cad render` writes a PNG without needing a viewer or browser. With no options it shows the whole part from four sides. To look closer:
+
+```sh
+uv run cad render l_bracket --section y=0 --at 0,0,0 --size 20
+```
+
+- `-a` draws an assembly, with each part in its own color.
+- `--section` cuts away everything beyond a point on an axis.
+- `--at` and `--size` zoom in: the point to look at, and how many mm to show.
+- `-v` picks the views, and can be repeated.
+
+`cad check` reports broken geometry, leaky meshes, and parts that collide in an assembly, and fails if it finds any. It also lists overhangs and bridges, which are for you to judge. Use `--up` if the part isn't printed the way it's modeled.
+
+`cad sweep` rebuilds the part with each number 10% and 25% smaller and larger. `rejected` means a validator caught the combination, which is fine. `FAILED` means the part broke: fix the geometry, or reject the values in a validator. Use `-p` for a single parameter and `-q` to list only failures. It isn't part of the tests, as it takes a while.
+
 ## Add a part
 
 Create `src/cadcode/parts/<name>.py` with:
@@ -43,6 +63,10 @@ Create `src/cadcode/parts/<name>.py` with:
 - `build(p: Params) -> Part`
   - to group some, make them a `PartParams` subclass of their own and use it as a field: `mug: Cup = Cup(diameter=80)`
 - optionally `VARIANTS`: a list of other `Params` to test, such as the extremes you expect to use
+
+- optionally `ASSEMBLIES`: named functions that show the part in use, such as joined to a copy of itself
+  - each takes the `Params` and returns `assemble(first=..., second=...)` from `cadcode.assembly`, with the parts already positioned
+  - `cad show -a` and `cad render -a` draw them, the app offers them as previews, and the tests check that nothing collides
 
 The CLI and the generic tests find it automatically. `l_bracket.py` is the example to copy.
 
@@ -58,6 +82,10 @@ Guidelines:
 - Create fasteners before `with BuildPart()`. Inside it, they get fused into your part.
 - Fillet late. Select edges and faces with `edge_at(part, point)` and `face_at` from `cadcode.select`, which fail when nothing is there. Indexing or sorting an edge list can silently pick the wrong one after a parameter changes.
 - Make fits and printer clearances parameters.
+- Don't let curved surfaces only just touch. Where one fades into another, bury its end about 0.1 mm deep, so that they cross at an angle. Exact tangency is the usual cause of slivers and leaky meshes that come and go as parameters change.
+- Prefer one smooth curve to several narrow faces when lofting, for the same reason.
+- `Shape.volume` can be 1% off for lofted surfaces. Use `exact_volume` from `cadcode.checks`.
+- Run `cad sweep` before calling a part done.
 
 ## FreeCAD
 
@@ -66,9 +94,8 @@ Guidelines:
 
 ## Port a FreeCAD model
 
-1. `uv run python tools/freecad_dump.py model.FCStd` prints its variables, sketches, features, and where each filleted or chamfered edge is. FreeCAD isn't needed.
-2. Export the finished body from FreeCAD as STEP, to `tests/references/<part>.step`.
-3. Write the part, and check it with `uv run cad diff <part> tests/references/<part>.step`. Add `-o out` to write the missing and extra material as STEP files.
+1. `uv run python tools/freecad_dump.py model.FCStd --step tests/references/<part>.step` prints its variables, sketches, features, and where each filleted or chamfered edge is. It also writes the finished body, to compare with. FreeCAD isn't needed.
+2. Write the part, and check it with `uv run cad diff <part> tests/references/<part>.step`. Add `-o out` to write the missing and extra material as STEP files.
 
 The tests compare a part's defaults with its reference file, if it has one, to within 1 mm³. Set `REFERENCE_TOLERANCE_MM3` in the part's module to allow more. Delete the reference once the part is meant to differ from it.
 

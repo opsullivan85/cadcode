@@ -1,19 +1,15 @@
 """Checks every part gets for free, plus specific checks for individual parts."""
 
-from collections import Counter
-
 import numpy as np
 import pytest
 from build123d import Box, Mesher, import_step
-from OCP.OCP.BRepGProp import BRepGProp
-from OCP.OCP.GProp import GProp_GProps
 from pydantic import ValidationError
 
+from cadcode.assembly import assemblies, build_assembly, collisions
+from cadcode.checks import MIN_EDGE_MM, exact_volume, open_edges, stl_triangles
 from cadcode.export import export, file_stem
 from cadcode.part import load_part, part_names
 from cadcode.parts import l_bracket
-
-MIN_EDGE_MM = 0.05  # anything shorter is almost always a sliver left by a boolean or fillet
 
 
 def cases():
@@ -28,27 +24,6 @@ def cases():
 def part(request):
     module, params = request.param
     return module.build(params)
-
-
-def exact_volume(shape):
-    """The volume to within one part in 10⁷. `shape.volume` can be 1% off for lofted surfaces."""
-    properties = GProp_GProps()
-    BRepGProp.VolumeProperties_s(shape.wrapped, properties, 1e-7, False, False)
-    return properties.Mass()
-
-
-def stl_triangles(path):
-    """Triangle corners from a binary STL, as an (n, 3, 3) array."""
-    record = np.dtype([("normal", "<f4", 3), ("corners", "<f4", (3, 3)), ("attribute", "<u2")])
-    return np.fromfile(path, record, offset=84)["corners"].astype(float)
-
-
-def open_edges(triangles):
-    """Count mesh edges that lack exactly one neighbour running the opposite way."""
-    _, ids = np.unique(triangles.reshape(-1, 3), axis=0, return_inverse=True)
-    corners = ids.reshape(-1, 3)
-    edges = Counter((int(t[i]), int(t[i - 2])) for t in corners for i in range(3))
-    return sum(n != 1 or edges[b, a] != 1 for (a, b), n in edges.items())
 
 
 def manifold_meshes(path):
@@ -94,6 +69,21 @@ def test_stl_is_watertight(part, tmp_path):
 def test_3mf_is_watertight(part, tmp_path):
     export(part, tmp_path / "part.3mf")
     assert manifold_meshes(tmp_path / "part.3mf") == [True]
+
+
+def assembly_cases():
+    """Every assembly, at the part's defaults and each of its `VARIANTS`."""
+    for name in part_names():
+        module = load_part(name)
+        for assembly in assemblies(module):
+            for params in [module.Params(), *getattr(module, "VARIANTS", [])]:
+                case = f"{assembly}-{file_stem(name, params)}"
+                yield pytest.param(name, assembly, params, id=case)
+
+
+@pytest.mark.parametrize(("name", "assembly", "params"), list(assembly_cases()))
+def test_assembled_parts_do_not_collide(name, assembly, params):
+    assert list(collisions(build_assembly(load_part(name), assembly, params))) == []
 
 
 def test_open_edges_spots_a_hole(tmp_path):

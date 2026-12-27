@@ -13,7 +13,12 @@ PARTS = "src/cadcode/parts/"
 REFERENCES = "tests/references/"
 
 # Changes here can't alter a part or what the per-part checks say about it.
-HARMLESS = ("src/cadcode/app.py", "src/cadcode/cli.py", "tools/", ".vscode/", ".github/")
+HARMLESS = (
+    *(f"src/cadcode/{name}.py" for name in ("app", "cli", "render", "sweep")),
+    "tools/",
+    ".vscode/",
+    ".github/",
+)
 HARMLESS_SUFFIXES = (".md",)
 HARMLESS_TESTS = ("tests/test_tools.py", "tests/test_changed.py")
 

@@ -7,14 +7,18 @@ import zipfile
 from pathlib import Path
 
 import pytest
-from build123d import Box, BuildPart, Location, export_brep
+from build123d import Box, BuildPart, Compound, Location, Part, Pos, export_brep
 from pydantic import Field, ValidationError
 
-from cadcode import app
+from cadcode import app, cli
+from cadcode.assembly import assemble, collisions
+from cadcode.checks import mesh, overhangs, problems
 from cadcode.compare import REFERENCES, Comparison, compare, load_reference
 from cadcode.export import MAX_STEM, export, file_stem, params_record
 from cadcode.part import PartParams, changed_params, load_part, make_params, part_names, walk_params
+from cadcode.render import render
 from cadcode.select import edge_at, face_at
+from cadcode.sweep import attempt, nudges
 
 ROOT = Path(__file__).parents[1]
 
@@ -125,7 +129,8 @@ def test_app_builds_something_it_can_send_between_processes(monkeypatch, tmp_pat
 def test_freecad_dump_reports_variables_and_selected_edges(tmp_path):
     document = """<Document>
       <Objects><Object name="Vars" type="App::VarSet"/>
-        <Object name="Fillet" type="PartDesign::Fillet"/></Objects>
+        <Object name="Fillet" type="PartDesign::Fillet"/>
+        <Object name="Body" type="PartDesign::Body"/></Objects>
       <ObjectData>
         <Object name="Vars"><Properties>
           <Property name="width" group="Base"><Float value="12.5"/></Property>
@@ -139,8 +144,85 @@ def test_freecad_dump_reports_variables_and_selected_edges(tmp_path):
     with zipfile.ZipFile(tmp_path / "model.FCStd", "w") as archive:
         archive.writestr("Document.xml", document)
         archive.write(tmp_path / "pad.brp", "Pad.Shape.brp")
-    command = [sys.executable, ROOT / "tools/freecad_dump.py", tmp_path / "model.FCStd"]
+        archive.write(tmp_path / "pad.brp", "Body.Shape.brp")
+    step = tmp_path / "body.step"
+    script = ROOT / "tools/freecad_dump.py"
+    command = [sys.executable, script, tmp_path / "model.FCStd", "--step", step]
     output = subprocess.run(command, capture_output=True, text=True, check=True).stdout
     assert "var width: 12.5" in output
     assert "Radius: 3" in output
     assert "Edge1: LINE from (-0.500, -1.000, -1.500)" in output
+    assert compare(Box(1, 2, 3), load_reference(step)).matches()
+
+
+def test_an_assembly_can_use_a_part_twice_and_reports_collisions():
+    box = Box(10, 10, 10)
+    touching = assemble(a=box, b=Pos(10, 0, 0) * box)
+    assert [child.label for child in touching.children] == ["a", "b"]
+    assert list(collisions(touching)) == []
+    [(first, second, volume)] = collisions(assemble(a=box, b=Pos(9, 0, 0) * box))
+    assert (first, second) == ("a", "b")
+    assert volume == pytest.approx(100)
+
+
+def test_problems_are_described():
+    assert problems(Box(1, 1, 1)) == []
+    apart = Box(1, 1, 1) + Pos(5, 0, 0) * Box(1, 1, 0.01)
+    found = "; ".join(problems(Part(apart.wrapped)))
+    assert "2 separate solids" in found
+    assert "sliver edge, 0.010 mm" in found
+
+
+def test_overhangs_depend_on_which_way_is_up():
+    slotted = Box(10, 10, 2) - Pos(0, 0, -1) * Box(6, 20, 2)  # along the underside
+    table = mesh(Part(slotted.wrapped))
+    [bridge] = overhangs(table)
+    assert bridge.angle == pytest.approx(90)
+    assert bridge.area == pytest.approx(60)
+    assert bridge.low == pytest.approx((-3, -5, 0))
+    assert overhangs(table, up=(0, 0, -1)) == []
+
+
+def reddish_pixels(path):
+    from matplotlib.image import imread
+
+    pixels = imread(path)
+    return int((pixels[..., 0] > pixels[..., 2] + 0.15).sum())
+
+
+def test_render_draws_each_part_of_an_assembly(tmp_path):
+    box = Box(10, 10, 10)
+    pair = assemble(a=box, b=Pos(20, 0, 0) * box)
+    render(pair, tmp_path / "both.png", views=("front",))
+    assert reddish_pixels(tmp_path / "both.png") > 0  # the second part's color
+    render(pair, tmp_path / "cut.png", views=("front",), section=("x", 6))
+    assert reddish_pixels(tmp_path / "cut.png") == 0  # it's wholly beyond the cut
+
+
+def test_render_explains_bad_requests(tmp_path):
+    with pytest.raises(ValueError, match="unknown view"):
+        render(Box(1, 1, 1), tmp_path / "x.png", views=("sideways",))
+    with pytest.raises(ValueError, match="removes everything"):
+        render(Compound(children=[Box(1, 1, 1)]), tmp_path / "x.png", section=("x", -9))
+
+
+def test_sweep_nudges_numbers_only():
+    names = [name for name, _ in nudges(make_params(Tray, {}), factors=(0.9, 1.1))]
+    assert names == ["wall", "wall", "mug.diameter", "mug.diameter", "mug.height", "mug.height"]
+
+
+def test_sweep_tells_rejected_from_broken():
+    assert attempt("l_bracket", {}, "width", 50.0).status == "ok"
+    rejected = attempt("l_bracket", {}, "width", 20.0)
+    assert (rejected.status, rejected.change) == ("rejected", "width=20")
+    assert "overhang the width" in rejected.detail
+
+
+def test_check_command_fails_on_problems(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["cad", "check", "l_bracket"])
+    cli.main()
+    assert "undersides" in capsys.readouterr().out
+    monkeypatch.setattr("cadcode.checks.problems", lambda *_: ["it broke"])
+    with pytest.raises(SystemExit):
+        cli.main()
+    assert "it broke" in capsys.readouterr().out

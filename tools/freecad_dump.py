@@ -1,9 +1,10 @@
 """Summarize a FreeCAD project, as a starting point for porting it to a part.
 
-    uv run python tools/freecad_dump.py model.FCStd
+    uv run python tools/freecad_dump.py model.FCStd --step reference.step
 
 Prints variables, expressions, sketch geometry and constraints, the features of each
 body, and where the edges and faces that fillets, chamfers and drafts selected are.
+`--step` also writes the finished body, to compare the port with.
 FreeCAD isn't needed. Only open files you trust.
 """
 
@@ -14,7 +15,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from build123d import Shape, import_brep
+from build123d import Shape, export_step, import_brep
 
 # Properties that describe what a feature does.
 FEATURE_PROPERTIES = (
@@ -146,8 +147,21 @@ class Project:
                     lines.append(f"{name}: {describe(found()[int(name.removeprefix(prefix)) - 1])}")
         return lines
 
+    def types(self) -> dict[str, str]:
+        return {o.get("name", ""): o.get("type", "") for o in self.root.iterfind("Objects/Object")}
+
+    def body(self, name: str | None) -> Shape[Any]:
+        """The finished shape of a body: the only one, unless named."""
+        bodies = [n for n, kind in self.types().items() if kind == "PartDesign::Body"]
+        if name is None and len(bodies) != 1:
+            raise SystemExit(f"error: choose a --body from: {', '.join(bodies) or 'none found'}")
+        chosen = name or bodies[0]
+        if chosen not in bodies or (shape := self.shape(chosen)) is None:
+            raise SystemExit(f"error: no saved shape for a body called {chosen!r}")
+        return shape
+
     def report(self) -> list[str]:
-        types = {o.get("name", ""): o.get("type", "") for o in self.root.iterfind("Objects/Object")}
+        types = self.types()
         lines: list[str] = []
         for data in self.root.iterfind("ObjectData/Object"):
             name = data.get("name", "")
@@ -189,9 +203,16 @@ class Project:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Summarize a FreeCAD project.")
     parser.add_argument("project", type=Path, help="an .FCStd file")
+    parser.add_argument("--step", type=Path, help="write the finished body here")
+    parser.add_argument("--body", help="which body to write, if there are several")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as folder:
-        print("\n".join(Project(args.project, Path(folder)).report()))
+        project = Project(args.project, Path(folder))
+        print("\n".join(project.report()))
+        if args.step:
+            args.step.parent.mkdir(parents=True, exist_ok=True)
+            if not export_step(project.body(args.body), args.step):
+                raise SystemExit(f"error: couldn't write {args.step}")
 
 
 if __name__ == "__main__":
