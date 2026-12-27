@@ -9,7 +9,6 @@ from typing import Self
 from bd_warehouse.fastener import ClearanceHole, SocketHeadCapScrew
 from build123d import (
     Align,
-    Axis,
     Box,
     BuildPart,
     GridLocations,
@@ -22,6 +21,7 @@ from build123d import (
 from pydantic import Field, model_validator
 
 from cadcode.part import PartParams
+from cadcode.select import edge_at
 
 
 class Params(PartParams):
@@ -73,7 +73,7 @@ def build(p: Params) -> Part:
     with BuildPart() as bracket:
         Box(p.base_length, p.width, p.thickness, align=corner)
         Box(p.thickness, p.width, p.wall_height, align=corner)
-        bend = bracket.edges().filter_by(Axis.Y).sort_by_distance((p.thickness, 0, p.thickness))[0]
+        bend = edge_at(bracket, (p.thickness, 0, p.thickness))
         fillet(bend, p.bend_fillet)
         for face in (base_top, wall_face):
             with Locations(face), GridLocations(0, p.hole_spacing, 1, 2):

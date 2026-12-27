@@ -7,73 +7,138 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Literal, get_args, get_origin
+from typing import Any, Literal, NamedTuple, get_args, get_origin
 
+from build123d import Part
 from fastapi.responses import RedirectResponse
-from nicegui import app, ui
+from nicegui import app, run, ui
 from ocp_vscode import Camera, show
 from pydantic import ValidationError
 from pydantic.fields import FieldInfo
 
-from cadcode.export import FORMATS, export, file_stem
-from cadcode.part import load_part, part_names
+from cadcode.export import FORMATS, export, file_stem, params_record
+from cadcode.part import (
+    PartParams,
+    changed_params,
+    load_part,
+    make_params,
+    part_names,
+    walk_params,
+)
 
 HOST = "127.0.0.1"  # this machine only (WSL forwards it to Windows)
 VIEWER_CONNECT_S = 0.5  # the viewer drops models sent before its page has connected
 
 
-def field_input(name: str, field: FieldInfo) -> Any:
+def field_input(name: str, field: FieldInfo, default: Any) -> Any:
     """The form control that suits a parameter's type."""
     if field.annotation is bool:
-        control = ui.switch(name, value=field.default)
+        control = ui.switch(name, value=default)
     elif get_origin(field.annotation) is Literal:
-        control = ui.select(list(get_args(field.annotation)), label=name, value=field.default)
+        control = ui.select(list(get_args(field.annotation)), label=name, value=default)
     elif field.annotation in (int, float):
-        control = ui.number(name, value=field.default).props("debounce=300")
+        control = ui.number(name, value=default).props("debounce=300")
     else:
-        control = ui.input(name, value=str(field.default)).props("debounce=300")
+        control = ui.input(name, value=str(default)).props("debounce=300")
     if field.description:
         control.props["hint"] = field.description
     return control.classes("w-full")
 
 
+class Built(NamedTuple):
+    part: Part
+    stem: str
+    record: str | None
+    command: str
+
+
+def build_and_show(
+    name: str, values: dict[str, Any], viewer_port: int, camera: Camera
+) -> Built | str:
+    """Build a part and send it to the viewer. Returns a message if it can't be built.
+
+    Runs in a worker process, so a slow build doesn't freeze the page.
+    """
+    try:
+        module = importlib.reload(load_part(name))  # the worker outlives code edits
+        params = make_params(module.Params, values)
+        part = module.build(params)
+        part.label = name
+        show(part, names=[name], port=viewer_port, reset_camera=camera)
+    except ValidationError as error:
+        return "\n".join(
+            ": ".join(
+                filter(None, [".".join(map(str, e["loc"])), e["msg"].removeprefix("Value error, ")])
+            )
+            for e in error.errors()
+        )
+    except Exception as error:  # the kernel raises all sorts for impossible geometry
+        return f"build failed: {error}"
+    changed = [f"-s {shlex.quote(f'{k}={v}')}" for k, v in changed_params(params).items()]
+    result = Part(part.wrapped)  # a fresh wrapper: the builder's history can't be pickled
+    result.label = name
+    command = " ".join(["uv run cad build", name, *changed])
+    return Built(result, file_stem(name, params), params_record(name, params), command)
+
+
+def parameter_form(params: PartParams) -> dict[str, Any]:
+    """A control per parameter, with a heading for each group. Keyed by dotted name."""
+    controls: dict[str, Any] = {}
+    heading = ""
+    for key, field, default in walk_params(params):
+        group, _, name = key.rpartition(".")
+        if group != heading:
+            heading = group
+            ui.label(group or "other").classes("text-bold mt-2")
+        controls[key] = field_input(name, field, default)
+    return controls
+
+
 def part_page(name: str, viewer_port: int) -> None:
     module = importlib.reload(load_part(name))  # pick up code edits on refresh
-    built: dict[str, Any] = {}  # the latest good params and part
+    built: list[Built] = []  # the latest good build, if it matches the form
+    pending: list[Camera] = []  # a build that the form is waiting for
+    running = False
 
-    def rebuild(camera: Camera = Camera.KEEP) -> None:
+    async def rebuild(camera: Camera = Camera.KEEP) -> None:
+        nonlocal running
+        if Camera.RESET in pending:
+            camera = Camera.RESET
+        pending[:] = [camera]
         built.clear()
-        command.set_text("")
-        try:
-            params = module.Params(**{key: control.value for key, control in controls.items()})
-            part = module.build(params)
-            part.label = name
-            show(part, names=[name], port=viewer_port, reset_camera=camera)
-        except ValidationError as error:
-            message = "\n".join(
-                ": ".join([*map(str, e["loc"]), e["msg"].removeprefix("Value error, ")])
-                for e in error.errors()
-            )
-        except Exception as error:  # the kernel raises all sorts for impossible geometry
-            message = f"build failed: {error}"
-        else:
-            message = ""
-            built.update(params=params, part=part)
-            changed = [
-                f"-s {shlex.quote(f'{key}={value}')}"
-                for key, value in params
-                if value != module.Params.model_fields[key].default
-            ]
-            command.set_text(" ".join(["uv run cad build", name, *changed]))
-        problem.set_text(message)
         for button in buttons:
-            button.set_enabled(not message)
+            button.set_enabled(False)
+        if running:
+            return  # the running loop picks this up
+        running = True
+        result: Built | str = ""
+        spinner.set_visibility(True)
+        try:
+            while pending:  # edits made during a build collapse into one more
+                values = {key: control.value for key, control in controls.items()}
+                camera = pending.pop()
+                try:
+                    result = await run.cpu_bound(build_and_show, name, values, viewer_port, camera)
+                except Exception as error:  # such as the kernel crashing the worker
+                    result = f"build failed: {error}"
+        finally:
+            running = False
+            spinner.set_visibility(False)
+        if isinstance(result, Built):
+            built.append(result)
+        problem.set_text(result if isinstance(result, str) else "")
+        command.set_text(result.command if isinstance(result, Built) else "")
+        for button in buttons:
+            button.set_enabled(bool(built))
 
-    def download(suffix: str) -> None:
+    async def download(suffix: str) -> None:
+        latest = built[0]
         with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / f"{file_stem(name, built['params'])}.{suffix}"
-            export(built["part"], path)
+            path = Path(folder) / f"{latest.stem}.{suffix}"
+            await run.cpu_bound(export, latest.part, path)
             ui.download.content(path.read_bytes(), path.name)
+        if latest.record:
+            ui.download.content(latest.record, f"{latest.stem}.json")
 
     ui.query(".nicegui-content").classes("p-0")
     with ui.row(wrap=False).classes("w-full h-screen gap-0"):
@@ -84,8 +149,10 @@ def part_page(name: str, viewer_port: int) -> None:
                 value=name,
                 on_change=lambda e: ui.navigate.to(f"/{e.value}"),
             ).classes("w-full")
-            controls = {k: field_input(k, f) for k, f in module.Params.model_fields.items()}
+            controls = parameter_form(module.Params())
             problem = ui.label().classes("text-negative whitespace-pre-line")
+            spinner = ui.spinner()
+            spinner.set_visibility(False)
             with ui.row():
                 buttons = [
                     ui.button(suffix, on_click=lambda _, s=suffix: download(s))

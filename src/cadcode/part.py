@@ -2,17 +2,59 @@
 
 import importlib
 import pkgutil
+from collections.abc import Iterator, Mapping
 from types import ModuleType
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict
+from pydantic.fields import FieldInfo
 
 from cadcode import parts
 
 
 class PartParams(BaseModel):
-    """Base for a part's parameters: immutable, validated, and typo-proof."""
+    """Base for a part's parameters, and for groups of them.
+
+    Immutable, validated, and typo-proof. A field whose value is another `PartParams`
+    is a group, and its parameters are named `group.name`.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid", validate_default=True)
+
+
+def walk_params(params: PartParams, prefix: str = "") -> Iterator[tuple[str, FieldInfo, Any]]:
+    """Each parameter as (dotted name, field, value), with groups expanded."""
+    for name, field in type(params).model_fields.items():
+        value = getattr(params, name)
+        if isinstance(value, PartParams):
+            yield from walk_params(value, f"{prefix}{name}.")
+        else:
+            yield prefix + name, field, value
+
+
+def changed_params(params: PartParams) -> dict[str, Any]:
+    """The parameters that differ from the defaults, by dotted name."""
+    defaults = {name: value for name, _, value in walk_params(type(params)())}
+    return {name: value for name, _, value in walk_params(params) if value != defaults[name]}
+
+
+def make_params[P: PartParams](params_type: type[P], overrides: Mapping[str, Any]) -> P:
+    """The default parameters, with some replaced by dotted name.
+
+    Overriding one member of a group keeps the rest of that group's defaults.
+    """
+    values = params_type().model_dump()
+    for key, value in overrides.items():
+        *groups, leaf = key.split(".")
+        target = values
+        for group in groups:
+            target = target.get(group)
+            if not isinstance(target, dict):
+                raise ValueError(f"unknown parameter {key!r}")
+        if isinstance(target.get(leaf), dict):
+            raise ValueError(f"{key!r} is a group: set {key}.<name>")
+        target[leaf] = value  # an unknown leaf is rejected by validation
+    return params_type.model_validate(values)
 
 
 def part_names() -> list[str]:
