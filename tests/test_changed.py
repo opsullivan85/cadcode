@@ -16,6 +16,7 @@ CHANGES: list[tuple[list[str], set[str]]] = [
     ([], set()),
     (["README.md", "src/cadcode/app.py", "tools/freecad_dump.py"], set()),
     (["src/cadcode/parts/d.py"], {"d"}),
+    (["src/cadcode/parts/d_test.py"], {"d"}),
     (["tests/references/d.step"], {"d"}),
     (["src/cadcode/parts/a.py"], {"a", "b", "c"}),  # through the importers
     (["src/cadcode/parts/removed.py"], set()),

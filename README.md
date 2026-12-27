@@ -34,7 +34,7 @@ Our own code is strictly typed, tests included. Libraries that aren't are dealt 
 - If it has none, declare what we use from it in a stub in `typings/`. Anything not declared there is an error, so add names as you need them.
 - If an unknown type still gets through, convert it in one typed helper, as `cadcode.shapes` does for build123d, rather than with ignore comments.
 
-Building and checking every part gets slow, so the push hook and CI run `pytest --changed`, which checks only the parts a change can affect: those whose module or reference file changed, and parts that import them. A change to shared code or dependencies still checks them all, as does every push to `main`. `uv run pytest` always checks everything.
+Building and checking every part gets slow, so the push hook and CI run `pytest --changed`, which checks only the parts a change can affect: those whose module, tests or reference file changed, and parts that import them. A change to shared code or dependencies still checks them all, as does every push to `main`. `uv run pytest` always checks everything.
 
 ## Preview
 
@@ -58,7 +58,7 @@ uv run cad render l_bracket --section y=0 --at 0,0,0 --size 20
 
 `cad check` reports broken geometry, leaky meshes, and parts that collide in an assembly, and fails if it finds any. It also lists overhangs and bridges, which are for you to judge. Use `--up` if the part isn't printed the way it's modeled.
 
-`cad sweep` rebuilds the part with each number 10% and 25% smaller and larger. `rejected` means a validator caught the combination, which is fine. `FAILED` means the part broke: fix the geometry, or reject the values in a validator. Use `-p` for a single parameter and `-q` to list only failures. It isn't part of the tests, as it takes a while.
+`cad sweep` rebuilds the part with each number 10% and 25% smaller and larger. `rejected` means a validator caught the combination, which is fine. `FAILED` means the part broke: fix the geometry, or reject the values in a validator. Use `-p` for a single parameter and `-q` to list only failures. It isn't part of the tests, as it takes a while: they only scale all the numbers together, by 1%.
 
 ## Add a part
 
@@ -76,8 +76,9 @@ Create `src/cadcode/parts/<name>.py` with:
 
 The CLI and the generic tests find it automatically. `l_bracket.py` is the example to copy.
 
-The tests check every part, at its defaults and each variant, for: one valid solid, no sliver edges,
-an intact STEP export, and watertight STL and 3MF meshes.
+The tests in `tests/test_parts.py` check every part for: one valid solid, no sliver edges, an intact STEP export, watertight STL and 3MF meshes, and assemblies that don't collide. They do so at the defaults, at each variant, and with every dimension and angle at once made 1% smaller and 1% larger. A nudge that a validator rejects is skipped.
+
+Tests for one part only, such as how tightly it fits another, go beside it in `src/cadcode/parts/<name>_test.py`. Nothing in `tests/test_parts.py` should name a part.
 
 Guidelines:
 

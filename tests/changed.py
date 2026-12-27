@@ -8,6 +8,8 @@ import subprocess
 from collections.abc import Iterable
 from pathlib import Path
 
+from cadcode.part import TEST_SUFFIX
+
 ROOT = Path(__file__).parents[1]
 PARTS = "src/cadcode/parts/"
 REFERENCES = "tests/references/"
@@ -42,7 +44,7 @@ def affected_parts(changed: Iterable[str], sources: dict[str, str]) -> set[str]:
     affected: set[str] = set()
     for path in changed:
         if path.startswith(PARTS) and path.endswith(".py") and not path.endswith("__init__.py"):
-            affected.add(Path(path).stem)
+            affected.add(Path(path).stem.removesuffix(TEST_SUFFIX))
         elif path.startswith(REFERENCES):
             affected.add(Path(path).stem)
         elif not (
@@ -76,8 +78,10 @@ def changed_files(base: str) -> list[str] | None:
 
 
 def part_sources() -> dict[str, str]:
-    return {
-        path.stem: path.read_text()
-        for path in (ROOT / PARTS).glob("*.py")
-        if path.stem != "__init__"
-    }
+    """Each part's source by name, along with its tests', as they may import other parts."""
+    sources: dict[str, str] = {}
+    for path in sorted((ROOT / PARTS).glob("*.py")):
+        if path.stem != "__init__":
+            name = path.stem.removesuffix(TEST_SUFFIX)
+            sources[name] = sources.get(name, "") + path.read_text() + "\n"
+    return sources

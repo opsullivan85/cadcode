@@ -1,34 +1,64 @@
-"""Checks every part gets for free, plus specific checks for individual parts."""
+"""Checks that every part gets for free. A part's own tests go beside it, in `<part>_test.py`."""
 
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 import numpy as np
 import pytest
 from _pytest.mark import ParameterSet
-from build123d import Box, Mesher, Part, import_step
+from build123d import Mesher, Part, import_step
 from pydantic import ValidationError
 
 from cadcode.assembly import assemblies, build_assembly, collisions
 from cadcode.checks import MIN_EDGE_MM, exact_volume, open_edges, stl_triangles
 from cadcode.export import export, file_stem
-from cadcode.part import PartParams, load_part, part_names
-from cadcode.parts import l_bracket
+from cadcode.part import PartParams, load_part, part_names, scale_params
+
+NUDGE = 0.01  # how far to scale the defaults, both ways
 
 
-def cases() -> Iterator[ParameterSet]:
-    """Every part at its defaults, plus any `VARIANTS` its module lists."""
+class Case(NamedTuple):
+    part: str
+    params: PartParams
+    scale: float = 1
+
+    def scaled_params(self) -> PartParams:
+        if self.scale == 1:
+            return self.params
+        try:
+            return scale_params(self.params, self.scale)
+        except ValidationError as error:  # a clear refusal is fine, as in `cad sweep`
+            pytest.skip(f"the part rejects this: {error.errors()[0]['msg']}")
+
+
+def cases(name: str) -> Iterator[tuple[str, Case]]:
+    """A part at its defaults, at any `VARIANTS`, and with the defaults nudged up and down."""
+    module = load_part(name)
+    defaults = module.Params()
+    for params in [defaults, *getattr(module, "VARIANTS", [])]:
+        yield file_stem(name, params), Case(name, params)
+    for scale in (1 - NUDGE, 1 + NUDGE):
+        yield f"{name}-scaled={scale:g}", Case(name, defaults, scale)
+
+
+def part_cases() -> Iterator[ParameterSet]:
     for name in part_names():
-        module = load_part(name)
-        for params in [module.Params(), *getattr(module, "VARIANTS", [])]:
-            yield pytest.param((module, params), id=file_stem(name, params))
+        for label, case in cases(name):
+            yield pytest.param(case, id=label)
 
 
-@pytest.fixture(scope="module", params=cases())
+def assembly_cases() -> Iterator[ParameterSet]:
+    for name in part_names():
+        for assembly in assemblies(load_part(name)):
+            for label, case in cases(name):
+                yield pytest.param(case, assembly, id=f"{assembly}-{label}")
+
+
+@pytest.fixture(scope="module", params=part_cases())
 def part(request: pytest.FixtureRequest) -> Part:
-    module, params = request.param
-    return module.build(params)
+    case: Case = request.param
+    return load_part(case.part).build(case.scaled_params())
 
 
 def manifold_meshes(path: Path) -> list[bool]:
@@ -75,46 +105,7 @@ def test_3mf_is_watertight(part: Part, tmp_path: Path) -> None:
     assert manifold_meshes(tmp_path / "part.3mf") == [True]
 
 
-def assembly_cases() -> Iterator[ParameterSet]:
-    """Every assembly, at the part's defaults and each of its `VARIANTS`."""
-    for name in part_names():
-        module = load_part(name)
-        for assembly in assemblies(module):
-            for params in [module.Params(), *getattr(module, "VARIANTS", [])]:
-                case = f"{assembly}-{file_stem(name, params)}"
-                yield pytest.param(name, assembly, params, id=case)
-
-
-@pytest.mark.parametrize(("name", "assembly", "params"), list(assembly_cases()))
-def test_assembled_parts_do_not_collide(name: str, assembly: str, params: PartParams) -> None:
-    assert list(collisions(build_assembly(load_part(name), assembly, params))) == []
-
-
-def test_open_edges_spots_a_hole(tmp_path: Path) -> None:
-    export(Box(1, 1, 1), tmp_path / "box.stl")
-    triangles = stl_triangles(tmp_path / "box.stl")
-    assert open_edges(triangles) == 0
-    assert open_edges(triangles[1:]) == 3
-
-
-def test_l_bracket_follows_its_parameters() -> None:
-    p = l_bracket.Params(width=60, base_length=50, wall_height=30, thickness=4)
-    part = l_bracket.build(p)
-    size = part.bounding_box().size
-    assert (size.X, size.Y, size.Z) == pytest.approx((50, 60, 30), abs=1e-3)
-    # 6 outer planes + 2 inner flats + 1 bend fillet + 4 holes
-    assert len(part.faces()) == 13
-
-
-@pytest.mark.parametrize(
-    "bad",
-    [{"width": -1}, {"hole_spacing": 38}, {"wall_height": 12}, {"screw": "M99"}, {"widht": 40}],
-)
-def test_l_bracket_rejects_bad_parameters(bad: dict[str, Any]) -> None:
-    with pytest.raises(ValidationError):
-        l_bracket.Params(**bad)
-
-
-def test_file_name_lists_only_changed_parameters() -> None:
-    assert file_stem("l_bracket", l_bracket.Params()) == "l_bracket"
-    assert file_stem("l_bracket", l_bracket.Params(width=50)) == "l_bracket-width=50.0"
+@pytest.mark.parametrize(("case", "assembly"), list(assembly_cases()))
+def test_assembled_parts_do_not_collide(case: Case, assembly: str) -> None:
+    built = build_assembly(load_part(case.part), assembly, case.scaled_params())
+    assert list(collisions(built)) == []

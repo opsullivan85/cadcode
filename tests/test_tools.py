@@ -13,10 +13,18 @@ from pydantic import Field, ValidationError
 
 from cadcode import app, cli
 from cadcode.assembly import assemble, collisions
-from cadcode.checks import mesh, overhangs, problems
+from cadcode.checks import mesh, open_edges, overhangs, problems, stl_triangles
 from cadcode.compare import REFERENCES, Comparison, compare, load_reference
 from cadcode.export import MAX_STEM, export, file_stem, params_record
-from cadcode.part import PartParams, changed_params, load_part, make_params, part_names, walk_params
+from cadcode.part import (
+    PartParams,
+    changed_params,
+    load_part,
+    make_params,
+    part_names,
+    scale_params,
+    walk_params,
+)
 from cadcode.render import render
 from cadcode.select import edge_at, face_at
 from cadcode.shapes import as_part, children_of
@@ -93,6 +101,17 @@ def test_groups_are_set_and_listed_by_dotted_name() -> None:
     assert [name for name, _, _ in walk_params(params)] == ["wall", "mug.diameter", "mug.height"]
     assert changed_params(params) == {"mug.height": 30}
     assert file_stem("tray", params) == "tray-mug.height=30.0"
+    assert file_stem("tray", Tray()) == "tray"
+
+
+def test_scaling_reaches_into_groups() -> None:
+    params = scale_params(Tray(), 1.5)
+    assert [value for _, _, value in walk_params(params)] == [3, 120, 30]
+
+
+def test_test_modules_are_not_parts() -> None:
+    assert "l_bracket" in part_names()
+    assert not [name for name in part_names() if name.endswith("_test")]
 
 
 @pytest.mark.parametrize("key", ["mug", "mug.widht", "wall.thickness", "cup.height"])
@@ -170,6 +189,13 @@ def test_an_assembly_can_use_a_part_twice_and_reports_collisions() -> None:
     [(first, second, volume)] = collisions(assemble(a=box, b=Pos(9, 0, 0) * box))
     assert (first, second) == ("a", "b")
     assert volume == pytest.approx(100)
+
+
+def test_open_edges_spots_a_hole(tmp_path: Path) -> None:
+    export(Box(1, 1, 1), tmp_path / "box.stl")
+    triangles = stl_triangles(tmp_path / "box.stl")
+    assert open_edges(triangles) == 0
+    assert open_edges(triangles[1:]) == 3
 
 
 def test_problems_are_described() -> None:

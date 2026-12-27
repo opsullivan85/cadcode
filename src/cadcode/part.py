@@ -11,6 +11,8 @@ from pydantic.fields import FieldInfo
 
 from cadcode import parts
 
+TEST_SUFFIX = "_test"  # a part's own tests are in `<part>_test.py`
+
 
 class PartParams(BaseModel):
     """Base for a part's parameters, and for groups of them.
@@ -58,8 +60,19 @@ def make_params[P: PartParams](params_type: type[P], overrides: Mapping[str, Any
     return params_type.model_validate(values)
 
 
+def scale_params[P: PartParams](params: P, factor: float) -> P:
+    """The same parameters with every float, angles included, multiplied by `factor`."""
+    scaled = {
+        name: value * factor if isinstance(value, float) else value
+        for name, _, value in walk_params(params)
+    }
+    return make_params(type(params), scaled)
+
+
 def part_names() -> list[str]:
-    return sorted(m.name for m in pkgutil.iter_modules(parts.__path__))
+    """Every module in `cadcode.parts`, except the tests that sit beside them."""
+    names = (m.name for m in pkgutil.iter_modules(parts.__path__))
+    return sorted(name for name in names if not name.endswith(TEST_SUFFIX))
 
 
 def load_part(name: str) -> ModuleType:

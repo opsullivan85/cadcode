@@ -4,7 +4,9 @@ import os
 
 import pytest
 
-from .changed import affected_parts, changed_files, part_sources
+from cadcode.part import TEST_SUFFIX
+
+from .changed import PARTS, ROOT, affected_parts, changed_files, part_sources
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -23,10 +25,12 @@ def default_base() -> str:
 
 
 def part_of(item: pytest.Item) -> str | None:
-    """The part a parametrized test builds, if it builds one."""
+    """The part a test is about, if it's about one."""
+    if item.path.is_relative_to(ROOT / PARTS):
+        return item.path.stem.removesuffix(TEST_SUFFIX)
     params = getattr(getattr(item, "callspec", None), "params", {})
-    if "part" in params:
-        return params["part"][0].__name__.rpartition(".")[2]
+    if case := params.get("part") or params.get("case"):
+        return case.part
     return params.get("name")
 
 
