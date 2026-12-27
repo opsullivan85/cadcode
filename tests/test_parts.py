@@ -5,6 +5,8 @@ from collections import Counter
 import numpy as np
 import pytest
 from build123d import Box, Mesher, import_step
+from OCP.OCP.BRepGProp import BRepGProp
+from OCP.OCP.GProp import GProp_GProps
 from pydantic import ValidationError
 
 from cadcode.export import export, file_stem
@@ -26,6 +28,13 @@ def cases():
 def part(request):
     module, params = request.param
     return module.build(params)
+
+
+def exact_volume(shape):
+    """The volume to within one part in 10⁷. `shape.volume` can be 1% off for lofted surfaces."""
+    properties = GProp_GProps()
+    BRepGProp.VolumeProperties_s(shape.wrapped, properties, 1e-7, False, False)
+    return properties.Mass()
 
 
 def stl_triangles(path):
@@ -70,7 +79,8 @@ def test_part_has_no_sliver_edges(part):
 
 def test_step_round_trip_keeps_volume(part, tmp_path):
     export(part, tmp_path / "part.step")
-    assert import_step(tmp_path / "part.step").volume == pytest.approx(part.volume, rel=1e-6)
+    exported = import_step(tmp_path / "part.step")
+    assert exact_volume(exported) == pytest.approx(exact_volume(part), rel=1e-6)
 
 
 def test_stl_is_watertight(part, tmp_path):
@@ -78,7 +88,7 @@ def test_stl_is_watertight(part, tmp_path):
     triangles = stl_triangles(tmp_path / "part.stl")
     assert open_edges(triangles) == 0
     volume = np.linalg.det(triangles).sum() / 6
-    assert volume == pytest.approx(part.volume, rel=0.01)
+    assert volume == pytest.approx(exact_volume(part), rel=0.01)
 
 
 def test_3mf_is_watertight(part, tmp_path):
