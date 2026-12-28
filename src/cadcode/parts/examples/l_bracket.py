@@ -20,7 +20,7 @@ from build123d import (
 )
 from pydantic import Field, model_validator
 
-from cadcode.part import PartParams
+from cadcode.part import PartParams, remember
 from cadcode.select import edge_at
 
 
@@ -57,6 +57,7 @@ VARIANTS = [
 ]
 
 
+@remember
 def build(p: Params) -> Part:
     def flat_centre(leg: float) -> float:
         """Middle of the flat between the bend fillet and the end of the leg."""

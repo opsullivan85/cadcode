@@ -25,26 +25,54 @@ HARMLESS_SUFFIXES = (".md",)
 HARMLESS_TESTS = ("tests/test_tools.py", "tests/test_changed.py")
 
 
-def imported_parts(source: str) -> set[str]:
-    """The other parts a part's module imports."""
+def part_name(path: str) -> str:
+    """The part that a module under `PARTS` defines or tests, such as `folder.part`."""
+    module = path.removeprefix(PARTS).removesuffix(".py").replace("/", ".")
+    return module.removesuffix(TEST_SUFFIX)
+
+
+def imported_modules(name: str, source: str) -> set[str]:
+    """What a part's module may import from `cadcode.parts`, by dotted name below there.
+
+    `from x import y` counts as `x.y`, as `y` can be a module.
+    """
+    folder = ["cadcode", "parts", *name.split(".")[:-1]]
     modules: list[str] = []
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Import):
             modules += [alias.name for alias in node.names]
         elif isinstance(node, ast.ImportFrom):
-            # Parts are siblings, so a relative import starts at `cadcode.parts`.
-            package = ["cadcode.parts"] if node.level == 1 else []
+            package = folder[: len(folder) - node.level + 1] if node.level else []
             base = ".".join(package + ([node.module] if node.module else []))
             modules += [f"{base}.{alias.name}" for alias in node.names]
-    return {m.split(".")[2] for m in modules if m.startswith("cadcode.parts.")}
+    prefix = "cadcode.parts."
+    return {m.removeprefix(prefix) for m in modules if m.startswith(prefix)}
+
+
+def imported_parts(name: str, source: str, known: Iterable[str]) -> set[str]:
+    """The other parts a part's module imports. Importing a folder counts as all of it."""
+    modules = imported_modules(name, source)
+    return {
+        part
+        for part in known
+        for module in modules
+        if part != name
+        and (
+            f"{module}.".startswith((f"{part}.", f"{part}{TEST_SUFFIX}."))
+            or part.startswith(f"{module}.")
+        )
+    }
 
 
 def affected_parts(changed: Iterable[str], sources: dict[str, str]) -> set[str]:
     """The parts to check, given the changed files and each part's source by name."""
     affected: set[str] = set()
     for path in changed:
-        if path.startswith(PARTS) and path.endswith(".py") and not path.endswith("__init__.py"):
-            affected.add(Path(path).stem.removesuffix(TEST_SUFFIX))
+        if path.startswith(PARTS) and path.endswith("__init__.py"):
+            folder = part_name(path).removesuffix("__init__")  # with its dot; empty at the top
+            affected |= {name for name in sources if name.startswith(folder)}
+        elif path.startswith(PARTS) and path.endswith(".py"):
+            affected.add(part_name(path))
         elif path.startswith(REFERENCES):
             affected.add(Path(path).stem)
         elif not (
@@ -52,7 +80,7 @@ def affected_parts(changed: Iterable[str], sources: dict[str, str]) -> set[str]:
         ):
             return set(sources)
     # A part that imports an affected one is affected too.
-    imports = {name: imported_parts(source) for name, source in sources.items()}
+    imports = {name: imported_parts(name, source, sources) for name, source in sources.items()}
     while more := {n for n, used in imports.items() if used & affected} - affected:
         affected |= more
     return affected & set(sources)
@@ -80,8 +108,8 @@ def changed_files(base: str) -> list[str] | None:
 def part_sources() -> dict[str, str]:
     """Each part's source by name, along with its tests', as they may import other parts."""
     sources: dict[str, str] = {}
-    for path in sorted((ROOT / PARTS).glob("*.py")):
+    for path in sorted((ROOT / PARTS).rglob("*.py")):
         if path.stem != "__init__":
-            name = path.stem.removesuffix(TEST_SUFFIX)
+            name = part_name(path.relative_to(ROOT).as_posix())
             sources[name] = sources.get(name, "") + path.read_text() + "\n"
     return sources

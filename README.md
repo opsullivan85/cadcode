@@ -8,18 +8,20 @@ Configurable mechanical parts, modeled in [build123d](https://build123d.readthed
 uv sync                                         # set up
 uv run pre-commit install                       # set up the git hooks, once per clone
 uv run cad list                                 # parts
-uv run cad params l_bracket                     # a part's parameters and defaults
-uv run cad build l_bracket                      # write STEP and 3MF to out/
-uv run cad build l_bracket -s width=60 -f stl   # change a parameter, pick a format
-uv run cad show l_bracket                       # preview (viewer must be running)
+uv run cad params examples.l_bracket            # a part's parameters and defaults
+uv run cad build examples.l_bracket             # write STEP and 3MF to out/
+uv run cad build examples.l_bracket -s width=60 -f stl # change a parameter, pick a format
+uv run cad show examples.l_bracket              # preview (viewer must be running)
 uv run cad app                                  # tweak and export in the browser
-uv run cad diff l_bracket old.step              # compare a part with another CAD tool's export
-uv run cad render l_bracket                     # draw it from several sides, to out/render/
-uv run cad check l_bracket                      # check geometry, overhangs and assemblies
-uv run cad sweep l_bracket                      # nudge each parameter, to find what breaks it
+uv run cad diff examples.l_bracket old.step     # compare a part with another CAD tool's export
+uv run cad render examples.l_bracket            # draw it from several sides, to out/render/
+uv run cad check examples.l_bracket             # check geometry, overhangs and assemblies
+uv run cad sweep examples.l_bracket             # nudge each parameter, to find what breaks it
 ```
 
 Files are named after the parameters you changed, so variants don't overwrite each other. If that name would be too long, it ends in a hash instead, and a `.json` file beside the export lists the parameters.
+
+Parts are named after their place under `src/cadcode/parts/`: `examples.l_bracket` is `examples/l_bracket.py`.
 
 Related parameters can be grouped, and are then set as `-s group.name=value`.
 Set `CADCODE_OUT` to export somewhere else, such as a Windows folder under `/mnt/c`.
@@ -34,7 +36,7 @@ Our own code is strictly typed, tests included. Libraries that aren't are dealt 
 - If it has none, declare what we use from it in a stub in `typings/`. Anything not declared there is an error, so add names as you need them.
 - If an unknown type still gets through, convert it in one typed helper, as `cadcode.shapes` does for build123d, rather than with ignore comments.
 
-Building and checking every part gets slow, so the push hook and CI run `pytest --changed`, which checks only the parts a change can affect: those whose module, tests or reference file changed, and parts that import them. A change to shared code or dependencies still checks them all, as does every push to `main`. `uv run pytest` always checks everything.
+Building and checking every part gets slow, so the push hook and CI run `pytest --changed`, which checks only the parts a change can affect: those whose module, tests or reference file changed, and parts that import them. A change to shared code or dependencies still checks them all, as does every push to `main`. `uv run pytest` always checks everything. Tests run in parallel; add `-n0` to run a few without the wait for that to start, or to use a debugger.
 
 ## Preview
 
@@ -48,7 +50,7 @@ Either:
 `cad render` writes a PNG without needing a viewer or browser. With no options it shows the whole part from four sides. To look closer:
 
 ```sh
-uv run cad render l_bracket --section y=0 --at 0,0,0 --size 20
+uv run cad render examples.l_bracket --section y=0 --at 0,0,0 --size 20
 ```
 
 - `-a` draws an assembly, with each part in its own color.
@@ -62,11 +64,11 @@ uv run cad render l_bracket --section y=0 --at 0,0,0 --size 20
 
 ## Add a part
 
-Create `src/cadcode/parts/<name>.py` with:
+Create `src/cadcode/parts/<owner>/<project>/<part>.py`, with a one-line `__init__.py` in each new folder. Parts that go together share a project folder. In the module, put:
 
 - a docstring: what the part is, then where its datum (origin) sits
 - `class Params(PartParams)`: every dimension, with a `default=` (the type checker needs the keyword), a unit-free description and limits
-- `build(p: Params) -> Part`
+- `build(p: Params) -> Part`, decorated with `@remember`, so that assemblies don't build it again
   - to group some, make them a `PartParams` subclass of their own and use it as a field: `mug: Cup = Cup(diameter=80)`
 - optionally `VARIANTS`: a list of other `Params` to test, such as the extremes you expect to use
 
@@ -74,11 +76,11 @@ Create `src/cadcode/parts/<name>.py` with:
   - each takes the `Params` and returns `assemble(first=..., second=...)` from `cadcode.assembly`, with the parts already positioned
   - `cad show -a` and `cad render -a` draw them, the app offers them as previews, and the tests check that nothing collides
 
-The CLI and the generic tests find it automatically. `l_bracket.py` is the example to copy.
+The CLI and the generic tests find it automatically. `examples/l_bracket.py` is the one to copy.
 
-The tests in `tests/test_parts.py` check every part for: one valid solid, no sliver edges, an intact STEP export, watertight STL and 3MF meshes, and assemblies that don't collide. They do so at the defaults, at each variant, and with every dimension and angle at once made 1% smaller and 1% larger. A nudge that a validator rejects is skipped.
+The tests in `tests/test_parts.py` check every part for: one valid solid, no sliver edges, an intact STEP export, watertight STL and 3MF meshes, and assemblies that don't collide. They do so at the defaults, at each variant, and with every dimension and angle at once made 1% smaller and 1% larger. A nudge that a validator rejects is skipped, and the STEP and 3MF checks leave the nudges out, to save time.
 
-Tests for one part only, such as how tightly it fits another, go beside it in `src/cadcode/parts/<name>_test.py`. Nothing in `tests/test_parts.py` should name a part.
+Tests for one part only, such as how tightly it fits another, go beside it in `<part>_test.py`. Nothing in `tests/test_parts.py` should name a part.
 
 Guidelines:
 

@@ -22,10 +22,13 @@ MIN_AREA_MM2 = 1  # smaller overhangs aren't worth reporting
 type Triangles = NDArray[np.float64]  # corners, as an (n, 3, 3) array
 
 
-def exact_volume(shape: Shape[Any]) -> float:
-    """The volume to within one part in 10⁷. `shape.volume` can be 1% off for lofted surfaces."""
+def exact_volume(shape: Shape[Any], accuracy: float = 1e-7) -> float:
+    """The volume to within a fraction `accuracy`: a larger one can be far quicker.
+
+    `shape.volume` can be 1% off for lofted surfaces.
+    """
     properties = GProp_GProps()
-    BRepGProp.VolumeProperties_s(shape.wrapped, properties, 1e-7, False, False)
+    BRepGProp.VolumeProperties_s(shape.wrapped, properties, accuracy, False, False)
     return properties.Mass()
 
 

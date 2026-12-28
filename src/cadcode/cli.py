@@ -74,7 +74,7 @@ def parse_args() -> argparse.Namespace:
 def run(args: argparse.Namespace) -> None:
     if args.command == "list":
         for name in part_names():
-            print(f"{name:20} {(load_part(name).__doc__ or '').strip().splitlines()[0]}")
+            print(f"{name:32} {(load_part(name).__doc__ or '').strip().splitlines()[0]}")
         return
 
     if args.command == "app":

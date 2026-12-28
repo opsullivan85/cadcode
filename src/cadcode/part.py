@@ -2,7 +2,8 @@
 
 import importlib
 import pkgutil
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from functools import lru_cache
 from types import ModuleType
 from typing import Any, cast
 
@@ -69,9 +70,19 @@ def scale_params[P: PartParams](params: P, factor: float) -> P:
     return make_params(type(params), scaled)
 
 
+def remember[**P, R](build: Callable[P, R]) -> Callable[P, R]:
+    """Decorates a part's `build`, so that using it again in an assembly takes no time.
+
+    Callers share the result, so they mustn't change its shape.
+    """
+    return cast("Callable[P, R]", lru_cache(maxsize=8)(build))
+
+
 def part_names() -> list[str]:
-    """Every module in `cadcode.parts`, except the tests that sit beside them."""
-    names = (m.name for m in pkgutil.iter_modules(parts.__path__))
+    """Every module under `cadcode.parts`, as `folder.part`, except the tests beside them."""
+    prefix = f"{parts.__name__}."
+    modules = pkgutil.walk_packages(parts.__path__, prefix)
+    names = (m.name.removeprefix(prefix) for m in modules if not m.ispkg)
     return sorted(name for name in names if not name.endswith(TEST_SUFFIX))
 
 

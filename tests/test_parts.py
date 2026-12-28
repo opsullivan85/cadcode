@@ -16,6 +16,8 @@ from cadcode.export import export, file_stem
 from cadcode.part import PartParams, load_part, part_names, scale_params
 
 NUDGE = 0.01  # how far to scale the defaults, both ways
+# Enough for these comparisons, and three times faster than the default.
+VOLUME_ACCURACY = 1e-3
 
 
 class Case(NamedTuple):
@@ -32,27 +34,32 @@ class Case(NamedTuple):
             pytest.skip(f"the part rejects this: {error.errors()[0]['msg']}")
 
 
-def cases(name: str) -> Iterator[tuple[str, Case]]:
-    """A part at its defaults, at any `VARIANTS`, and with the defaults nudged up and down."""
+def cases(name: str, nudged: bool = True) -> Iterator[tuple[str, Case]]:
+    """A part at its defaults and any `VARIANTS`, and with the defaults nudged up and down."""
     module = load_part(name)
     defaults = module.Params()
     for params in [defaults, *getattr(module, "VARIANTS", [])]:
         yield file_stem(name, params), Case(name, params)
-    for scale in (1 - NUDGE, 1 + NUDGE):
+    for scale in (1 - NUDGE, 1 + NUDGE) if nudged else ():
         yield f"{name}-scaled={scale:g}", Case(name, defaults, scale)
 
 
-def part_cases() -> Iterator[ParameterSet]:
+def together(label: str) -> pytest.MarkDecorator:
+    """Runs tests in one process, so that they share what `build` remembers."""
+    return pytest.mark.xdist_group(label)
+
+
+def part_cases(nudged: bool = True) -> Iterator[ParameterSet]:
     for name in part_names():
-        for label, case in cases(name):
-            yield pytest.param(case, id=label)
+        for label, case in cases(name, nudged):
+            yield pytest.param(case, id=label, marks=together(label))
 
 
 def assembly_cases() -> Iterator[ParameterSet]:
     for name in part_names():
         for assembly in assemblies(load_part(name)):
             for label, case in cases(name):
-                yield pytest.param(case, assembly, id=f"{assembly}-{label}")
+                yield pytest.param(case, assembly, id=f"{assembly}-{label}", marks=together(label))
 
 
 @pytest.fixture(scope="module", params=part_cases())
@@ -86,10 +93,16 @@ def test_part_has_no_sliver_edges(part: Part) -> None:
     assert min(edge.length for edge in part.edges()) > MIN_EDGE_MM
 
 
+# A nudge doesn't change how files are written, so the exports skip those cases.
+as_modeled = pytest.mark.parametrize("part", list(part_cases(nudged=False)), indirect=True)
+
+
+@as_modeled
 def test_step_round_trip_keeps_volume(part: Part, tmp_path: Path) -> None:
     export(part, tmp_path / "part.step")
     exported = import_step(tmp_path / "part.step")
-    assert exact_volume(exported) == pytest.approx(exact_volume(part), rel=1e-6)
+    before, after = (exact_volume(shape, VOLUME_ACCURACY) for shape in (part, exported))
+    assert after == pytest.approx(before, rel=1e-5)
 
 
 def test_stl_is_watertight(part: Part, tmp_path: Path) -> None:
@@ -97,9 +110,10 @@ def test_stl_is_watertight(part: Part, tmp_path: Path) -> None:
     triangles = stl_triangles(tmp_path / "part.stl")
     assert open_edges(triangles) == 0
     volume = np.linalg.det(triangles).sum() / 6
-    assert volume == pytest.approx(exact_volume(part), rel=0.01)
+    assert volume == pytest.approx(exact_volume(part, VOLUME_ACCURACY), rel=0.01)
 
 
+@as_modeled
 def test_3mf_is_watertight(part: Part, tmp_path: Path) -> None:
     export(part, tmp_path / "part.3mf")
     assert manifold_meshes(tmp_path / "part.3mf") == [True]

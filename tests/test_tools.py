@@ -110,7 +110,7 @@ def test_scaling_reaches_into_groups() -> None:
 
 
 def test_test_modules_are_not_parts() -> None:
-    assert "l_bracket" in part_names()
+    assert "examples.l_bracket" in part_names()
     assert not [name for name in part_names() if name.endswith("_test")]
 
 
@@ -142,11 +142,11 @@ def test_app_builds_something_it_can_send_between_processes(
         pass
 
     monkeypatch.setattr(app, "show", ignore)
-    result = app.build_and_show("l_bracket", {"width": 50}, 0, app.Camera.KEEP)
+    result = app.build_and_show("examples.l_bracket", {"width": 50}, 0, app.Camera.KEEP)
     assert isinstance(result, app.Built)
-    assert result.command == "uv run cad build l_bracket -s width=50.0"
+    assert result.command == "uv run cad build examples.l_bracket -s width=50.0"
     export(pickle.loads(pickle.dumps(result)).part, tmp_path / "part.step")
-    failed = app.build_and_show("l_bracket", {"width": -1}, 0, app.Camera.KEEP)
+    failed = app.build_and_show("examples.l_bracket", {"width": -1}, 0, app.Camera.KEEP)
     assert isinstance(failed, app.Failed)
     assert failed.message.startswith("width: ")
     assert list(failed.fields) == ["width"]
@@ -245,8 +245,8 @@ def test_sweep_nudges_numbers_only() -> None:
 
 
 def test_sweep_tells_rejected_from_broken() -> None:
-    assert attempt("l_bracket", {}, "width", 50.0).status == "ok"
-    rejected = attempt("l_bracket", {}, "width", 20.0)
+    assert attempt("examples.l_bracket", {}, "width", 50.0).status == "ok"
+    rejected = attempt("examples.l_bracket", {}, "width", 20.0)
     assert (rejected.status, rejected.change) == ("rejected", "width=20")
     assert "overhang the width" in rejected.detail
 
@@ -254,7 +254,7 @@ def test_sweep_tells_rejected_from_broken() -> None:
 def test_check_command_fails_on_problems(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(sys, "argv", ["cad", "check", "l_bracket"])
+    monkeypatch.setattr(sys, "argv", ["cad", "check", "examples.l_bracket"])
     cli.main()
     assert "undersides" in capsys.readouterr().out
 

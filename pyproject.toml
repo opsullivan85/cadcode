@@ -22,6 +22,7 @@ dev = [
     "ocp-vscode>=4.4.0",
     "pre-commit>=4.7.0",
     "pytest>=9",
+    "pytest-xdist>=3.9.0",
     "pyvista>=0.49.3",
     "ruff>=0.17",
 ]
@@ -43,6 +44,8 @@ select = ["E", "F", "I", "UP", "B"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "src/cadcode/parts"]
+# In parallel, except that each `xdist_group` stays in one process. `-n0` turns it off.
+addopts = "-n auto --maxprocesses 8 --dist loadgroup"
 
 [tool.basedpyright]
 typeCheckingMode = "strict"

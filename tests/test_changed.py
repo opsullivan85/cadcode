@@ -9,7 +9,11 @@ SOURCES = {
     "b": "from cadcode.parts import a",
     "c": "from cadcode.parts.b import x",
     "d": "",
+    "owner.project.e": "",
+    "owner.project.f": "from .e import x",
+    "owner.other.g": "from cadcode.parts.owner import project",
 }
+NESTED = {"owner.project.e", "owner.project.f", "owner.other.g"}
 
 
 CHANGES: list[tuple[list[str], set[str]]] = [
@@ -20,6 +24,10 @@ CHANGES: list[tuple[list[str], set[str]]] = [
     (["tests/references/d.step"], {"d"}),
     (["src/cadcode/parts/a.py"], {"a", "b", "c"}),  # through the importers
     (["src/cadcode/parts/removed.py"], set()),
+    (["src/cadcode/parts/owner/project/f.py"], {"owner.project.f", "owner.other.g"}),
+    (["src/cadcode/parts/owner/project/e_test.py"], NESTED),
+    (["src/cadcode/parts/owner/other/__init__.py"], {"owner.other.g"}),
+    (["src/cadcode/parts/__init__.py"], set(SOURCES)),
     (["src/cadcode/export.py"], set(SOURCES)),
     (["uv.lock"], set(SOURCES)),
     (["tests/test_parts.py"], set(SOURCES)),
@@ -35,20 +43,24 @@ def test_affected_parts(changed: list[str], expected: set[str]) -> None:
 @pytest.mark.parametrize(
     "source",
     [
-        "import cadcode.parts.hinge",
-        "from cadcode.parts import hinge",
-        "from cadcode.parts.hinge import Params",
+        "import cadcode.parts.tools.hinge",
+        "from cadcode.parts.tools import hinge",
+        "from cadcode.parts.tools.hinge import Params",
+        "from cadcode.parts.tools.hinge_test import helper",
         "from . import hinge",
         "from .hinge import Params",
-        "def build():\n    from cadcode.parts import hinge",
+        "from ..tools import hinge",
+        "def build():\n    from cadcode.parts.tools import hinge",
     ],
 )
 def test_imports_between_parts_are_found(source: str) -> None:
-    assert imported_parts(source) == {"hinge"}
+    known = ["tools.door", "tools.hinge", "tools.hinge_pin", "hinge"]
+    assert imported_parts("tools.door", source, known) == {"tools.hinge"}
 
 
 def test_other_imports_are_not_parts() -> None:
-    assert imported_parts("from cadcode.part import load_part\nimport cadcode.export") == set()
+    source = "from cadcode.part import load_part\nimport cadcode.export"
+    assert imported_parts("a", source, ["part", "export"]) == set()
 
 
 def test_an_unknown_base_is_reported() -> None:
