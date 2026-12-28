@@ -60,7 +60,7 @@ uv run cad render examples.l_bracket --section y=0 --at 0,0,0 --size 20
 
 `cad check` reports broken geometry, leaky meshes, and parts that collide in an assembly, and fails if it finds any. It also lists overhangs and bridges, which are for you to judge. Use `--up` if the part isn't printed the way it's modeled.
 
-`cad sweep` rebuilds the part with each number 10% and 25% smaller and larger. `rejected` means a validator caught the combination, which is fine. `FAILED` means the part broke: fix the geometry, or reject the values in a validator. Use `-p` for a single parameter and `-q` to list only failures. It isn't part of the tests, as it takes a while: they only scale all the numbers together, by 1%.
+`cad sweep` rebuilds the part with each number 10% and 25% smaller and larger. `rejected` means a validator caught the combination, which is fine. `FAILED` means the part broke: fix the geometry, or reject the values in a validator. Use `-p` for a single parameter, `-x` to leave out a parameter or a whole group, and `-q` to list only failures. To always leave one out, mark it in the part with `NO_SWEEP` from `cadcode.sweep`: `tip_radius: Annotated[float, NO_SWEEP] = Field(default=4)`. That also works on a group, and in parts that reuse the parameters. `-p` still sweeps it. It isn't part of the tests, as it takes a while: they only scale all the numbers together, by 1%.
 
 ## Add a part
 

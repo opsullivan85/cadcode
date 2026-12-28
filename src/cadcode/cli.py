@@ -59,7 +59,13 @@ def parse_args() -> argparse.Namespace:
         "--overhang", type=float, default=45, help="report undersides leaning more than this "
         "from vertical (default: 45°)",
     )  # fmt: skip
-    sweep.add_argument("-p", "--param", action="append", help="only this one; repeat for more")
+    sweep.add_argument(
+        "-p", "--param", action="append", default=[], help="only this one; repeat for more"
+    )
+    sweep.add_argument(
+        "-x", "--exclude", action="append", default=[], metavar="PARAM",
+        help="leave out this parameter or group; repeat for more",
+    )  # fmt: skip
     sweep.add_argument("-q", "--quiet", action="store_true", help="list only the failures")
     build.add_argument(
         "-f", "--format", action="append", choices=FORMATS, help="default: step, 3mf"
@@ -171,10 +177,14 @@ def check_part(args: argparse.Namespace, module: ModuleType, part: Part, params:
 
 
 def sweep_part(args: argparse.Namespace, overrides: dict[str, Any]) -> None:
-    from cadcode.sweep import sweep
+    from cadcode.sweep import sweep, swept
 
+    params = make_params(load_part(args.part).Params, overrides)
+    _, left_out = swept(params, args.param, args.exclude)
+    if left_out:
+        print(f"left out: {', '.join(left_out)}", flush=True)
     counts = {"ok": 0, "rejected": 0, "FAILED": 0}
-    for outcome in sweep(args.part, overrides, args.param):
+    for outcome in sweep(args.part, overrides, args.param, args.exclude):
         counts[outcome.status] += 1
         if outcome.status == "FAILED" or not args.quiet:
             print(f"{outcome.status:8}  {outcome.change:28}  {outcome.detail}".rstrip(), flush=True)

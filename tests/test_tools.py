@@ -5,7 +5,7 @@ import subprocess
 import sys
 import zipfile
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import pytest
 from build123d import Box, BuildPart, Compound, Location, Pos, export_brep
@@ -28,7 +28,7 @@ from cadcode.part import (
 from cadcode.render import render
 from cadcode.select import edge_at, face_at
 from cadcode.shapes import as_part, children_of
-from cadcode.sweep import attempt, nudges
+from cadcode.sweep import NO_SWEEP, attempt, nudges, swept
 
 ROOT = Path(__file__).parents[1]
 
@@ -242,6 +242,28 @@ def test_render_explains_bad_requests(tmp_path: Path) -> None:
 def test_sweep_nudges_numbers_only() -> None:
     names = [name for name, _ in nudges(make_params(Tray, {}), factors=(0.9, 1.1))]
     assert names == ["wall", "wall", "mug.diameter", "mug.diameter", "mug.height", "mug.height"]
+
+
+class Marked(PartParams):
+    wall: Annotated[float, NO_SWEEP] = Field(default=2, gt=0)
+    depth: float = Field(default=5, gt=0)
+    mug: Cup = Cup()
+    spare: Annotated[Cup, NO_SWEEP] = Cup()
+
+
+class Nested(PartParams):
+    inner: Marked = Marked()
+
+
+def test_sweep_leaves_out_what_is_marked_or_excluded() -> None:
+    spare = ["spare.diameter", "spare.height"]
+    mug = ["mug.diameter", "mug.height"]
+    assert swept(Marked()) == (["depth", *mug], ["wall", *spare])
+    assert swept(Marked(), exclude=["mug"]) == (["depth"], ["wall", *mug, *spare])
+    assert swept(Marked(), names=["wall", "depth"]) == (["wall", "depth"], [])
+    assert swept(Nested())[0] == ["inner.depth", "inner.mug.diameter", "inner.mug.height"]
+    with pytest.raises(ValueError, match="unknown parameter 'mu'"):
+        swept(Marked(), exclude=["mu"])
 
 
 def test_sweep_tells_rejected_from_broken() -> None:
