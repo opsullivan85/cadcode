@@ -11,6 +11,7 @@ jobs:
         with:
           fetch-depth: 0 # to see what changed
       - uses: astral-sh/setup-uv@v6
+      - run: sudo apt-get update && sudo apt-get install -y libegl1 # to render without a display
       - run: uv sync --locked
       - run: uv run ruff check
       - run: uv run ruff format --check
