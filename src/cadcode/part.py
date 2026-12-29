@@ -84,9 +84,13 @@ def parts_package() -> ModuleType:
     project = find_project()
     if not (project.parts / "__init__.py").is_file():
         raise ValueError(f"no parts here: expected a package at {project.parts}")
-    if (parent := str(project.parts.parent)) not in sys.path:
+    parent = str(project.parts.parent)
+    if sys.path[0] != parent:  # first, as an installed package can have the same name
         sys.path.insert(0, parent)
-    return importlib.import_module(project.package)
+    package = importlib.import_module(project.package)
+    if str(project.parts) not in package.__path__:
+        raise ValueError(f"{project.package!r} is also the name of a package at {package.__file__}")
+    return package
 
 
 def part_names() -> list[str]:

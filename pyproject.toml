@@ -37,10 +37,6 @@ dev = [
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
-[tool.hatch.build]
-# In this checkout, `parts` can be imported too, so that part files can be run directly.
-dev-mode-dirs = ["src", "."]
-
 [tool.hatch.build.targets.wheel]
 packages = ["src/cadcode"]
 

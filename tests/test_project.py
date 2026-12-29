@@ -40,7 +40,7 @@ def make_project(root: Path, parts: str = "parts", settings: str = "") -> Path:
 
 
 def run(root: Path, *command: str) -> str:
-    """Run a command in a project, away from this one's import path and pytest session."""
+    """Run a command in a project, away from this one's pytest session."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST", "PRE_COMMIT"))}
     result = subprocess.run(
         [sys.executable, "-m", *command], cwd=root, env=env, capture_output=True, text=True
@@ -58,6 +58,21 @@ def test_commands_use_the_parts_of_the_project_they_run_in(tmp_path: Path, parts
     # Sweeps build in other processes, which have to find the part too.
     output = run(tmp_path, "cadcode", "sweep", "mine.block")
     assert "4 ok, 0 rejected, 0 FAILED" in output
+
+
+def test_an_installed_package_does_not_hide_the_parts(tmp_path: Path) -> None:
+    for name in ("project", "installed"):
+        (tmp_path / name).mkdir()
+        make_project(tmp_path / name)
+    installed = tmp_path / "installed"
+    (installed / "parts/mine/block.py").rename(installed / "parts/mine/other.py")
+    script = tmp_path / "list_parts.py"  # not `-m`, which puts the current folder first
+    script.write_text("from cadcode.part import part_names\nprint(part_names())\n")
+    command = [sys.executable, str(script)]
+    root = tmp_path / "project"
+    env = {**os.environ, "PYTHONPATH": f"{installed}{os.pathsep}{root}"}  # both, wrong one first
+    output = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, check=True)
+    assert output.stdout == "['mine.block']\n"
 
 
 def test_every_part_is_checked_in_other_projects(tmp_path: Path) -> None:
