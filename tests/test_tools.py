@@ -26,7 +26,7 @@ from build123d import (
 from pydantic import Field, ValidationError
 
 from cadcode import app, cli
-from cadcode.assembly import assemble, collisions
+from cadcode.assembly import assemble, build_assembly, collisions
 from cadcode.checks import mesh, open_edges, overhangs, problems, stl_triangles
 from cadcode.compare import REFERENCES, Comparison, compare, load_reference
 from cadcode.drawing import chain, draw, merge_straight, parse_scale, save, simplify
@@ -206,6 +206,25 @@ def test_an_assembly_can_use_a_part_twice_and_reports_collisions() -> None:
     assert volume == pytest.approx(100)
 
 
+def test_an_unknown_assembly_is_rejected() -> None:
+    module = load_part("examples.tent_joint")
+    with pytest.raises(ValueError, match="available: joined"):
+        build_assembly(module, "jioned", module.Params())
+
+
+def test_app_previews_an_assembly_but_exports_the_part(monkeypatch: pytest.MonkeyPatch) -> None:
+    shown: list[Any] = []
+
+    def record(shape: Any, **_: Any) -> None:
+        shown.append(shape)
+
+    monkeypatch.setattr(app, "show", record)
+    result = app.build_and_show("examples.tent_joint", {}, 0, app.Camera.KEEP, "joined")
+    assert isinstance(result, app.Built)
+    assert len(shown[0].children) == 3
+    assert len(result.part.solids()) == 1
+
+
 def test_open_edges_spots_a_hole(tmp_path: Path) -> None:
     export(Box(1, 1, 1), tmp_path / "box.stl")
     triangles = stl_triangles(tmp_path / "box.stl")
@@ -375,9 +394,9 @@ def test_sweep_tells_rejected_from_broken() -> None:
 def test_check_command_fails_on_problems(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(sys, "argv", ["cad", "check", "examples.l_bracket"])
+    monkeypatch.setattr(sys, "argv", ["cad", "check", "examples.tent_joint"])
     cli.main()
-    assert "undersides" in capsys.readouterr().out
+    assert "bridge" in capsys.readouterr().out
 
     def broken(*_: Any) -> list[str]:
         return ["it broke"]

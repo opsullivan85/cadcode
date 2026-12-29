@@ -143,7 +143,9 @@ def _lines(compounds: tuple[Any, ...], tolerance: float) -> list[Path2D]:
             continue
         BRepLib.BuildCurves3d_s(compound)  # they come with flat curves only
         for edge in Compound(compound).edges():
-            pieces.append(np.array([(p.X, p.Y) for p in edge.positions([0, 1])]))
+            # Not `positions`: it measures along the edge, and fails on those of almost no length.
+            ends = (edge.start_point(), edge.end_point())
+            pieces.append(np.array([(p.X, p.Y) for p in ends]))
     return [simplify(path, tolerance) for path in chain(pieces)]
 
 

@@ -25,7 +25,6 @@ from cadcode.part import (
     load_part,
     make_params,
     part_names,
-    walk_params,
 )
 from cadcode.shapes import as_part
 
@@ -93,17 +92,38 @@ def build_and_show(
     return Built(result, file_stem(name, params), params_record(name, params), command)
 
 
-def parameter_form(params: PartParams) -> dict[str, Any]:
-    """A control per parameter, with a heading for each group. Keyed by dotted name."""
-    controls: dict[str, Any] = {}
-    heading = ""
-    for key, field, default in walk_params(params):
-        group, _, name = key.rpartition(".")
-        if group != heading:
-            heading = group
-            ui.label(group or "other").classes("text-bold mt-2")
-        controls[key] = field_input(name, field, default)
-    return controls
+class Form(NamedTuple):
+    controls: dict[str, Any]  # by dotted name
+    groups: dict[str, ui.expansion]  # likewise
+
+    def show_errors(self, errors: dict[str, str]) -> None:
+        """Mark what's wrong, by dotted name, and open the groups it's in."""
+        for key, control in self.controls.items():
+            if isinstance(control, ValidationElement):
+                control.error = errors.get(key)
+        for name, group in self.groups.items():
+            if any(f"{key}.".startswith(f"{name}.") for key in errors):
+                group.open()
+
+
+def parameter_form(params: PartParams, prefix: str = "") -> Form:
+    """A control per parameter, and below them a section for each group, folded away."""
+    form = Form({}, {})
+    members = [
+        (name, field, getattr(params, name)) for name, field in type(params).model_fields.items()
+    ]
+    for name, field, value in members:
+        if not isinstance(value, PartParams):
+            form.controls[prefix + name] = field_input(name, field, value)
+    for name, _, value in members:
+        if isinstance(value, PartParams):
+            about = (type(value).__doc__ or "").partition("\n")[0]
+            with ui.expansion(name, caption=about).classes("w-full border rounded") as section:
+                inner = parameter_form(value, f"{prefix}{name}.")
+            form.groups[prefix + name] = section
+            form.controls.update(inner.controls)
+            form.groups.update(inner.groups)
+    return form
 
 
 def part_page(name: str, viewer_port: int) -> None:
@@ -119,9 +139,7 @@ def part_page(name: str, viewer_port: int) -> None:
     def show_result(result: Built | Failed) -> None:
         failed = isinstance(result, Failed)
         errors = result.fields if isinstance(result, Failed) else {}
-        for key, control in controls.items():
-            if isinstance(control, ValidationElement):
-                control.error = errors.get(key)
+        form.show_errors(errors)
         failure.set_visibility(failed)
         problem.set_text(result.message if isinstance(result, Failed) else "")
         command.set_text(result.command if isinstance(result, Built) else "")
@@ -143,7 +161,7 @@ def part_page(name: str, viewer_port: int) -> None:
         show_busy(True)
         try:
             while pending:  # edits made during a build collapse into one more
-                values = {key: control.value for key, control in controls.items()}
+                values = {key: control.value for key, control in form.controls.items()}
                 camera = pending.pop()
                 try:
                     result = await run.cpu_bound(
@@ -193,7 +211,7 @@ def part_page(name: str, viewer_port: int) -> None:
                     on_change=lambda: rebuild(Camera.RESET),
                 ).classes("w-full")
                 shown.set_visibility(bool(assemblies(module)))
-                controls = parameter_form(module.Params())
+                form = parameter_form(module.Params())
             # Outside the scrolling form, so that feedback is always in view.
             with ui.column().classes("w-full p-4 border-t"):
                 with ui.row().classes("items-center") as building:
@@ -218,7 +236,7 @@ def part_page(name: str, viewer_port: int) -> None:
             progress = ui.linear_progress(show_value=False).props("indeterminate")
             progress.classes("absolute top-0 left-0")
 
-    for control in controls.values():
+    for control in form.controls.values():
         control.on_value_change(lambda: rebuild())
     viewer.on("load", lambda: ui.timer(VIEWER_CONNECT_S, lambda: rebuild(Camera.RESET), once=True))
 
