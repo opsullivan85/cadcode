@@ -84,7 +84,7 @@ Either:
 
 ## Inspect a part
 
-`cad render` writes a PNG without needing a viewer or browser. With no options it shows the whole part from four sides. To look closer:
+`cad render` writes a PNG without needing a viewer or browser. On Linux without a desktop, such as in CI, it needs the `libegl1` package. With no options it shows the whole part from four sides. To look closer:
 
 ```sh
 uv run cad render examples.tent_joint -a joined --section x=0 --at 0,0,0 --size 20
@@ -196,3 +196,7 @@ The tests compare a part's defaults with its reference file, if it has one, to w
 
 `bd-warehouse` caps the build123d version, so build123d can trail its latest release.
 `uv lock --upgrade` picks up newer versions once `bd-warehouse` supports them.
+
+## License
+
+[MIT](LICENSE)

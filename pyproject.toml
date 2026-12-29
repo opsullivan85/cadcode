@@ -3,6 +3,8 @@ name = "cadcode"
 version = "0.1.0"
 description = "Tools for configurable mechanical parts, modeled in build123d"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.13,<3.14"
 dependencies = [
     # bd-warehouse caps build123d, so it decides which build123d we get.
