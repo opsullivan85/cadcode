@@ -1,36 +1,60 @@
 [project]
 name = "cadcode"
 version = "0.1.0"
-description = "Configurable mechanical parts, modelled in build123d"
+description = "Tools for configurable mechanical parts, modeled in build123d"
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
 dependencies = [
     # bd-warehouse caps build123d, so it decides which build123d we get.
     "bd-warehouse>=0.4.0",
     "build123d>=0.13.0",
+    "nicegui>=4.2.0",
+    "ocp-viewer>=1.4.0",
+    "ocp-vscode>=4.4.0",
     "pydantic>=2",
+    "pyvista>=0.49.3",
+    "resvg-py>=0.6.0",
 ]
 
 [project.scripts]
 cad = "cadcode.cli:main"
 
+[project.entry-points.pytest11]
+cadcode = "cadcode.testing.plugin"
+
 [dependency-groups]
 dev = [
     "basedpyright>=1.40.3",
-    "nicegui>=4.2.0",
-    "ocp-viewer>=1.4.0",
-    "ocp-vscode>=4.4.0",
     "pre-commit>=4.7.0",
     "pytest>=9",
     "pytest-xdist>=3.9.0",
-    "pyvista>=0.49.3",
-    "resvg-py>=0.6.0",
     "ruff>=0.17",
 ]
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.build]
+# In this checkout, `parts` can be imported too, so that part files can be run directly.
+dev-mode-dirs = ["src", "."]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/cadcode"]
+
+[tool.cadcode]
+parts = "parts"
+harmless = [
+    "src/cadcode/app.py",
+    "src/cadcode/cli.py",
+    "src/cadcode/drawing.py",
+    "src/cadcode/freecad.py",
+    "src/cadcode/render.py",
+    "src/cadcode/sweep.py",
+    "tests/test_changed.py",
+    "tests/test_project.py",
+    "tests/test_tools.py",
+]
 
 [tool.uv]
 # The CAD wheels link against ordinary system libraries, which a Nix-built
@@ -44,7 +68,7 @@ line-length = 100
 select = ["E", "F", "I", "UP", "B"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "src/cadcode/parts"]
+testpaths = ["tests", "parts"]  # the parts folder brings the checks that every part gets
 # In parallel, except that each `xdist_group` stays in one process. `-n0` turns it off.
 addopts = "-n auto --maxprocesses 8 --dist loadgroup"
 

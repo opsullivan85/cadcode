@@ -2,6 +2,7 @@
 
 import importlib
 import pkgutil
+import sys
 from collections.abc import Callable, Iterator, Mapping
 from functools import lru_cache
 from types import ModuleType
@@ -10,7 +11,7 @@ from typing import Any, cast
 from pydantic import BaseModel, ConfigDict
 from pydantic.fields import FieldInfo
 
-from cadcode import parts
+from cadcode.project import find_project
 
 TEST_SUFFIX = "_test"  # a part's own tests are in `<part>_test.py`
 
@@ -78,15 +79,29 @@ def remember[**P, R](build: Callable[P, R]) -> Callable[P, R]:
     return cast("Callable[P, R]", lru_cache(maxsize=8)(build))
 
 
+def parts_package() -> ModuleType:
+    """The current project's package of parts, which needn't be installed."""
+    project = find_project()
+    if not (project.parts / "__init__.py").is_file():
+        raise ValueError(f"no parts here: expected a package at {project.parts}")
+    if (parent := str(project.parts.parent)) not in sys.path:
+        sys.path.insert(0, parent)
+    return importlib.import_module(project.package)
+
+
 def part_names() -> list[str]:
-    """Every module under `cadcode.parts`, as `folder.part`, except the tests beside them."""
+    """Every module in the parts package, as `folder.part`, except tests and helpers.
+
+    Helpers are modules or folders whose name starts with `_`.
+    """
+    parts = parts_package()
     prefix = f"{parts.__name__}."
     modules = pkgutil.walk_packages(parts.__path__, prefix)
     names = (m.name.removeprefix(prefix) for m in modules if not m.ispkg)
-    return sorted(name for name in names if not name.endswith(TEST_SUFFIX))
+    return sorted(n for n in names if not n.endswith(TEST_SUFFIX) and "._" not in f".{n}")
 
 
 def load_part(name: str) -> ModuleType:
     if name not in part_names():
         raise ValueError(f"unknown part {name!r}; available: {', '.join(part_names())}")
-    return importlib.import_module(f"cadcode.parts.{name}")
+    return importlib.import_module(f"{parts_package().__name__}.{name}")

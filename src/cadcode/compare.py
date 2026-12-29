@@ -9,7 +9,6 @@ from cadcode.checks import exact_volume
 from cadcode.shapes import solids_in
 
 TOLERANCE_MM3 = 1.0
-REFERENCES = Path("tests/references")  # <part>.step here is checked by the tests
 
 
 @dataclass(frozen=True)

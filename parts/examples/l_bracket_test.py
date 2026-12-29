@@ -3,7 +3,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from cadcode.parts.examples.l_bracket import Params, build
+from parts.examples.l_bracket import Params, build
 
 
 def test_follows_its_parameters() -> None:

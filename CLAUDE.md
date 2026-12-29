@@ -1,6 +1,8 @@
 # cadcode
 
-Parametric parts for 3D printing, in build123d. Read `README.md` first: it has the commands, the conventions for parts, and the modeling guidelines.
+Tools for parametric parts for 3D printing, in build123d. Read `README.md` first: it has the commands, the conventions for parts, and the modeling guidelines.
+
+Other projects install `src/cadcode/` as a package, from git. So nothing in it may import from `parts/` or `tests/`, or assume it runs in this repo: get folders from `find_project()`. What it needs to run goes in `dependencies`, not the `dev` group. `parts/` here only holds examples, which double as test pieces.
 
 ## Printing
 

@@ -1,12 +1,47 @@
 # cadcode
 
-Configurable mechanical parts, modeled in [build123d](https://build123d.readthedocs.io). All lengths are in mm.
+Tools for configurable mechanical parts, modeled in [build123d](https://build123d.readthedocs.io). Write a part as a Python module with validated parameters, and get a command line, a web app, engineering drawings and tests for it. All lengths are in mm.
+
+## Set up
+
+Your parts can live in a project of their own, which uses cadcode as a dependency, or in a copy of this repo. Both work the same way: parts are in a `parts/` folder beside `pyproject.toml`, and `cad` finds them there.
+
+### In your own project
+
+You need [uv](https://docs.astral.sh/uv/). cadcode isn't on PyPI, so install it from git, at a tag:
+
+```sh
+uv init --bare --python 3.13 my-parts && cd my-parts
+uv add git+https://github.com/opsullivan85/cadcode --tag v0.1.0
+uv add --dev pytest pytest-xdist
+mkdir parts && echo '"""My parts."""' > parts/__init__.py
+```
+
+Then copy `parts/examples/l_bracket.py` from this repo to `parts/bracket.py`, and try `uv run cad render bracket`.
+
+Settings are optional, and go in `pyproject.toml`:
+
+```toml
+[tool.cadcode]
+parts = "parts"         # the folder of parts, if it's somewhere else
+harmless = ["scripts/"] # changes here can't alter a part, so `pytest --changed` skips them
+
+[tool.pytest.ini_options]
+testpaths = ["parts"]                 # brings the checks that every part gets
+addopts = "-n auto --dist loadgroup"  # in parallel
+```
+
+To update, change the tag in `pyproject.toml` and run `uv lock`. To try a change to cadcode itself from there, use a local copy for one command: `uv run --with-editable ../cadcode cad list`.
+
+### In a copy of this repo
+
+Fork or clone it, and add your parts to `parts/`, beside `parts/examples/`. To update, merge from here. GitHub's forks of a public repo are public too, so for private parts, push a clone to a private repo of your own instead.
+
+To work on the tools themselves, run `uv sync`, then `uv run pre-commit install` once per clone to set up the git hooks.
 
 ## Use
 
 ```sh
-uv sync                                         # set up
-uv run pre-commit install                       # set up the git hooks, once per clone
 uv run cad list                                 # parts
 uv run cad params examples.l_bracket            # a part's parameters and defaults
 uv run cad build examples.l_bracket             # write STEP and 3MF to out/
@@ -18,18 +53,19 @@ uv run cad render examples.l_bracket            # draw it from several sides, to
 uv run cad draw examples.l_bracket              # engineering drawing, to out/drawing/
 uv run cad check examples.l_bracket             # check geometry, overhangs and assemblies
 uv run cad sweep examples.l_bracket             # nudge each parameter, to find what breaks it
+uv run cad freecad model.FCStd                  # summarize a FreeCAD project, to port it
 ```
 
 Files are named after the parameters you changed, so variants don't overwrite each other. If that name would be too long, it ends in a hash instead, and a `.json` file beside the export lists the parameters.
 
-Parts are named after their place under `src/cadcode/parts/`: `examples.l_bracket` is `examples/l_bracket.py`.
+Parts are named after their place under `parts/`: `examples.l_bracket` is `examples/l_bracket.py`.
 
 Related parameters can be grouped, and are then set as `-s group.name=value`. Groups can hold groups: `-s joint.pin.diameter=1.8`.
 Set `CADCODE_OUT` to export somewhere else, such as a Windows folder under `/mnt/c`.
 
 `cad app` serves <http://localhost:8080>, with a form generated from each part's `Params` and a live preview. Each group of parameters folds away in a section of its own. Exports arrive as browser downloads. Builds run in the background, so the form stays usable during a slow one. Refresh the page after editing a part's code. The app is for one tab at a time: the preview follows the tab opened last.
 
-Git hooks lint, format and type-check on commit, and run the tests on push. To run them by hand: `uv run pre-commit run --all-files` and `uv run pytest`.
+In this repo, git hooks lint, format and type-check on commit, and run the tests on push. To run them by hand: `uv run pre-commit run --all-files` and `uv run pytest`.
 
 Our own code is strictly typed, tests included. Libraries that aren't are dealt with once, for the whole project:
 
@@ -37,7 +73,7 @@ Our own code is strictly typed, tests included. Libraries that aren't are dealt 
 - If it has none, declare what we use from it in a stub in `typings/`. Anything not declared there is an error, so add names as you need them.
 - If an unknown type still gets through, convert it in one typed helper, as `cadcode.shapes` does for build123d, rather than with ignore comments.
 
-Building and checking every part gets slow, so the push hook and CI run `pytest --changed`, which checks only the parts a change can affect: those whose module, tests or reference file changed, and parts that import them. A change to shared code or dependencies still checks them all, as does every push to `main`. `uv run pytest` always checks everything. Tests run in parallel; add `-n0` to run a few without the wait for that to start, or to use a debugger.
+Building and checking every part gets slow, so the push hook and CI run `pytest --changed`, which works in any project with parts and checks only the parts a change can affect: those whose module, tests or reference file changed, and parts that import them. A change to shared code or dependencies still checks them all, as does every push to `main`. `uv run pytest` always checks everything. Tests run in parallel; add `-n0` to run a few without the wait for that to start, or to use a debugger.
 
 ## Preview
 
@@ -82,7 +118,7 @@ The SVG has a transparent background, and switches to light lines for viewers wh
 
 ## Add a part
 
-Create `src/cadcode/parts/<owner>/<project>/<part>.py`, with a one-line `__init__.py` in each new folder. Parts that go together share a project folder. In the module, put:
+Create `parts/<part>.py`, or put it in folders, such as `parts/<owner>/<project>/<part>.py`, with a one-line `__init__.py` in each. Parts that go together share a project folder. Modules and folders whose name starts with `_` aren't parts, so use those for helpers that several parts share. Import from another part as `parts.<owner>.<project>.<part>`. In the module, put:
 
 - a docstring: what the part is, then where its datum (origin) sits
 - `class Params(PartParams)`: every dimension, with a `default=` (the type checker needs the keyword), a unit-free description and limits
@@ -94,11 +130,11 @@ Create `src/cadcode/parts/<owner>/<project>/<part>.py`, with a one-line `__init_
   - each takes the `Params` and returns `assemble(first=..., second=...)` from `cadcode.assembly`, with the parts already positioned
   - `cad show -a` and `cad render -a` draw them, the app offers them as previews, and the tests check that nothing collides
 
-The CLI and the generic tests find it automatically. `examples/l_bracket.py` is the one to copy.
+The CLI and the generic tests find it automatically. `parts/examples/l_bracket.py` is the one to copy.
 
-The tests in `tests/test_parts.py` check every part for: one valid solid, no sliver edges, an intact STEP export, watertight STL and 3MF meshes, and assemblies that don't collide. They do so at the defaults, at each variant, and with every dimension and angle at once made 1% smaller and 1% larger. A nudge that a validator rejects is skipped, and the STEP and 3MF checks leave the nudges out, to save time.
+The checks in `cadcode.testing.part_checks` run whenever pytest collects the whole `parts` folder. They check every part for: one valid solid, no sliver edges, an intact STEP export, watertight STL and 3MF meshes, and assemblies that don't collide. They do so at the defaults, at each variant, and with every dimension and angle at once made 1% smaller and 1% larger. A nudge that a validator rejects is skipped, and the STEP and 3MF checks leave the nudges out, to save time.
 
-Tests for one part only, such as how tightly it fits another, go beside it in `<part>_test.py`. Nothing in `tests/test_parts.py` should name a part.
+Tests for one part only, such as how tightly it fits another, go beside it in `<part>_test.py`. Nothing in `part_checks` should name a part. To check a single part, use `uv run pytest -k examples.l_bracket`.
 
 ## Reuse a design
 
@@ -113,19 +149,20 @@ Each is a `PartParams` group, with methods that make its geometry from its own p
 class Params(PartParams):
     joint: TentJoint = TentJoint(width=15)
 
+
 body = body - p.joint.socket() - p.joint.pin.hole(p.width)
 ```
 
-Its parameters then show up as `joint.width` and so on, in the CLI, the app, sweeps and file names. `examples/tent_joint.py` is the one to copy, and prints as a test piece for the fit.
+Its parameters then show up as `joint.width` and so on, in the CLI, the app, sweeps and file names. `parts/examples/tent_joint.py` is the one to copy, and prints as a test piece for the fit.
 
-To add one:
+If your parts are in a project of their own, a design that only they use can go in a helper module there, such as `parts/_joints.py`, and work the same way. To add one here:
 
 - Move a design here once a second part wants it, or once its fit is proven in print. Helpers for a single project stay in one of its parts.
 - Give the class a one-line docstring, which the app shows under the group's name.
 - State the datum in the module's docstring, and keep every method's result relative to it.
 - Reject what breaks the feature itself in its own validator. What depends on the part around it, such as `least_width`, is for the part to check.
-- Don't import from `cadcode.parts`.
-- Add a small part to `examples/` that uses it. That way it gets the generic tests, `cad check` and `cad sweep`.
+- Don't import from `parts`, which isn't in the package.
+- Add a small part to `parts/examples/` that uses it. That way it gets the generic tests, `cad check` and `cad sweep`.
 
 Helpers that aren't designs, such as `cadcode.profiles` for working from side views, go directly in `cadcode`.
 
@@ -150,7 +187,7 @@ Helpers that aren't designs, such as `cadcode.profiles` for working from side vi
 
 ## Port a FreeCAD model
 
-1. `uv run python tools/freecad_dump.py model.FCStd --step tests/references/<part>.step` prints its variables, sketches, features, and where each filleted or chamfered edge is. It also writes the finished body, to compare with. FreeCAD isn't needed.
+1. `uv run cad freecad model.FCStd --step tests/references/<part>.step` prints its variables, sketches, features, and where each filleted or chamfered edge is. It also writes the finished body, to compare with. FreeCAD isn't needed.
 2. Write the part, and check it with `uv run cad diff <part> tests/references/<part>.step`. Add `-o out` to write the missing and extra material as STEP files.
 
 The tests compare a part's defaults with its reference file, if it has one, to within 1 mm³. Set `REFERENCE_TOLERANCE_MM3` in the part's module to allow more. Delete the reference once the part is meant to differ from it.

@@ -17,7 +17,7 @@ around the socket:
 Lean the end of the body that the neck comes out of by `slope`, towards the tongue, and stop it
 `gap` short of the other body's `front`. If it leans the other way, the neck is thin at its foot.
 
-`examples/tent_joint.py` is a small part that does just this.
+`parts/examples/tent_joint.py` is a small part that does just this.
 """
 
 from math import cos, radians, sin, tan

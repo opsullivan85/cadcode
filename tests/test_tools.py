@@ -2,7 +2,6 @@
 
 import json
 import re
-import subprocess
 import sys
 import zipfile
 from pathlib import Path
@@ -28,9 +27,10 @@ from pydantic import Field, ValidationError
 from cadcode import app, cli
 from cadcode.assembly import assemble, build_assembly, collisions
 from cadcode.checks import mesh, open_edges, overhangs, problems, stl_triangles
-from cadcode.compare import REFERENCES, Comparison, compare, load_reference
+from cadcode.compare import Comparison, compare, load_reference
 from cadcode.drawing import chain, draw, merge_straight, parse_scale, save, simplify
 from cadcode.export import MAX_STEM, export, file_stem, params_record
+from cadcode.freecad import summarize
 from cadcode.part import (
     PartParams,
     changed_params,
@@ -45,8 +45,6 @@ from cadcode.select import edge_at, face_at
 from cadcode.shapes import as_part, children_of
 from cadcode.sweep import NO_SWEEP, attempt, nudges, swept
 
-ROOT = Path(__file__).parents[1]
-
 
 class Cup(PartParams):
     diameter: float = Field(default=10, gt=0)
@@ -56,17 +54,6 @@ class Cup(PartParams):
 class Tray(PartParams):
     wall: float = Field(default=2, gt=0)
     mug: Cup = Cup(diameter=80)
-
-
-@pytest.mark.parametrize(
-    "name", [n for n in part_names() if (ROOT / REFERENCES / f"{n}.step").exists()]
-)
-def test_part_matches_its_reference(name: str) -> None:
-    module = load_part(name)
-    reference = load_reference(ROOT / REFERENCES / f"{name}.step")
-    tolerance = getattr(module, "REFERENCE_TOLERANCE_MM3", 1.0)
-    result = compare(module.build(module.Params()), reference)
-    assert result.matches(tolerance), result.report(tolerance)
 
 
 def test_compare_finds_missing_and_extra_material() -> None:
@@ -167,7 +154,7 @@ def test_app_builds_something_it_can_send_between_processes(
     assert list(failed.fields) == ["width"]
 
 
-def test_freecad_dump_reports_variables_and_selected_edges(tmp_path: Path) -> None:
+def test_freecad_summary_reports_variables_and_selected_edges(tmp_path: Path) -> None:
     document = """<Document>
       <Objects><Object name="Vars" type="App::VarSet"/>
         <Object name="Fillet" type="PartDesign::Fillet"/>
@@ -187,9 +174,7 @@ def test_freecad_dump_reports_variables_and_selected_edges(tmp_path: Path) -> No
         archive.write(tmp_path / "pad.brp", "Pad.Shape.brp")
         archive.write(tmp_path / "pad.brp", "Body.Shape.brp")
     step = tmp_path / "body.step"
-    script = ROOT / "tools/freecad_dump.py"
-    command = [sys.executable, script, tmp_path / "model.FCStd", "--step", step]
-    output = subprocess.run(command, capture_output=True, text=True, check=True).stdout
+    output = summarize(tmp_path / "model.FCStd", step)
     assert "var width: 12.5" in output
     assert "Radius: 3" in output
     assert "Edge1: LINE from (-0.500, -1.000, -1.500)" in output

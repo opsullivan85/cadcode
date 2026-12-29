@@ -6,7 +6,7 @@ from pydantic import ValidationError
 
 from cadcode.assembly import overlap
 from cadcode.features.tent_joint import TentJoint
-from cadcode.parts.examples.tent_joint import Params, build
+from parts.examples.tent_joint import Params, build
 
 
 @pytest.mark.parametrize(("up", "turn"), [(0.05, 0), (0, -1), (0, 1)])

@@ -28,6 +28,10 @@ def parse_args() -> argparse.Namespace:
     commands.add_parser("params", help="show a part's parameters").add_argument("part")
     app = commands.add_parser("app", help="tweak and export parts in the browser")
     app.add_argument("--port", type=int, default=8080)
+    freecad = commands.add_parser("freecad", help="summarize a FreeCAD project, to port it")
+    freecad.add_argument("project", type=Path, help="an .FCStd file")
+    freecad.add_argument("--step", type=Path, help="write the finished body here")
+    freecad.add_argument("--body", help="which body to write, if there are several")
     build = commands.add_parser("build", help="export a part")
     show = commands.add_parser("show", help="send a part to the OCP CAD Viewer")
     diff = commands.add_parser("diff", help="compare a part with a reference STEP file")
@@ -103,6 +107,12 @@ def run(args: argparse.Namespace) -> None:
         from cadcode.app import serve
 
         serve(args.port)
+        return
+
+    if args.command == "freecad":
+        from cadcode.freecad import summarize
+
+        print(summarize(args.project, args.step, args.body))
         return
 
     module = load_part(args.part)

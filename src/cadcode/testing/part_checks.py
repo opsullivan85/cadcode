@@ -12,8 +12,10 @@ from pydantic import ValidationError
 
 from cadcode.assembly import assemblies, build_assembly, collisions
 from cadcode.checks import MIN_EDGE_MM, exact_volume, open_edges, stl_triangles
+from cadcode.compare import TOLERANCE_MM3, compare, load_reference
 from cadcode.export import export, file_stem
 from cadcode.part import PartParams, load_part, part_names, scale_params
+from cadcode.project import find_project
 
 NUDGE = 0.01  # how far to scale the defaults, both ways
 # Enough for these comparisons, and three times faster than the default.
@@ -123,3 +125,22 @@ def test_3mf_is_watertight(part: Part, tmp_path: Path) -> None:
 def test_assembled_parts_do_not_collide(case: Case, assembly: str) -> None:
     built = build_assembly(load_part(case.part), assembly, case.scaled_params())
     assert list(collisions(built)) == []
+
+
+def reference_file(name: str) -> Path:
+    return find_project().references / f"{name}.step"
+
+
+def reference_cases() -> Iterator[ParameterSet]:
+    for name in part_names():
+        if reference_file(name).is_file():
+            case = Case(name, load_part(name).Params())
+            yield pytest.param(case, id=name, marks=together(name))
+
+
+@pytest.mark.parametrize("case", list(reference_cases()))
+def test_part_matches_its_reference(case: Case) -> None:
+    module = load_part(case.part)
+    tolerance = getattr(module, "REFERENCE_TOLERANCE_MM3", TOLERANCE_MM3)
+    result = compare(module.build(case.params), load_reference(reference_file(case.part)))
+    assert result.matches(tolerance), result.report(tolerance)

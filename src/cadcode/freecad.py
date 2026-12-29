@@ -1,6 +1,6 @@
 """Summarize a FreeCAD project, as a starting point for porting it to a part.
 
-    uv run python tools/freecad_dump.py model.FCStd --step reference.step
+    uv run cad freecad model.FCStd --step reference.step
 
 Prints variables, expressions, sketch geometry and constraints, the features of each
 body, and where the edges and faces that fillets, chamfers and drafts selected are.
@@ -8,7 +8,6 @@ body, and where the edges and faces that fillets, chamfers and drafts selected a
 FreeCAD isn't needed. Only open files you trust.
 """
 
-import argparse
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
@@ -155,10 +154,10 @@ class Project:
         """The finished shape of a body: the only one, unless named."""
         bodies = [n for n, kind in self.types().items() if kind == "PartDesign::Body"]
         if name is None and len(bodies) != 1:
-            raise SystemExit(f"error: choose a --body from: {', '.join(bodies) or 'none found'}")
+            raise ValueError(f"choose a --body from: {', '.join(bodies) or 'none found'}")
         chosen = name or bodies[0]
         if chosen not in bodies or (shape := self.shape(chosen)) is None:
-            raise SystemExit(f"error: no saved shape for a body called {chosen!r}")
+            raise ValueError(f"no saved shape for a body called {chosen!r}")
         return shape
 
     def report(self) -> list[str]:
@@ -201,20 +200,12 @@ class Project:
         return lines
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Summarize a FreeCAD project.")
-    parser.add_argument("project", type=Path, help="an .FCStd file")
-    parser.add_argument("--step", type=Path, help="write the finished body here")
-    parser.add_argument("--body", help="which body to write, if there are several")
-    args = parser.parse_args()
+def summarize(path: Path, step: Path | None = None, body: str | None = None) -> str:
+    """What's in a project. Also writes a finished body to `step`, if given."""
     with tempfile.TemporaryDirectory() as folder:
-        project = Project(args.project, Path(folder))
-        print("\n".join(project.report()))
-        if args.step:
-            args.step.parent.mkdir(parents=True, exist_ok=True)
-            if not export_step(project.body(args.body), args.step):
-                raise SystemExit(f"error: couldn't write {args.step}")
-
-
-if __name__ == "__main__":
-    main()
+        project = Project(path, Path(folder))
+        if step:
+            step.parent.mkdir(parents=True, exist_ok=True)
+            if not export_step(project.body(body), step):
+                raise ValueError(f"couldn't write {step}")
+        return "\n".join(project.report())
