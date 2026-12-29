@@ -32,9 +32,10 @@ def parse_args() -> argparse.Namespace:
     show = commands.add_parser("show", help="send a part to the OCP CAD Viewer")
     diff = commands.add_parser("diff", help="compare a part with a reference STEP file")
     render = commands.add_parser("render", help="draw a part from several sides, as a PNG")
+    draw = commands.add_parser("draw", help="make an engineering drawing, as an SVG and PNG")
     check = commands.add_parser("check", help="check geometry, printability and assemblies")
     sweep = commands.add_parser("sweep", help="nudge each parameter, to find what breaks a part")
-    for sub in (build, show, diff, render, check, sweep):
+    for sub in (build, show, diff, render, draw, check, sweep):
         sub.add_argument("part")
         sub.add_argument("-s", "--set", action="append", default=[], metavar="NAME=VALUE")
     diff.add_argument("reference", type=Path)
@@ -42,13 +43,28 @@ def parse_args() -> argparse.Namespace:
     diff.add_argument(
         "-o", "--out", type=Path, help="write the missing and extra material here as STEP"
     )
-    for sub in (show, render):
+    for sub in (show, render, draw):
         sub.add_argument("-a", "--assembly", help="show this assembly, not the part alone")
     render.add_argument(
         "-v", "--view", action="append", default=[], help="iso, back, under, front, rear, "
         "right, left, top or bottom; repeat for more (default: a useful few)",
     )  # fmt: skip
-    render.add_argument("--section", metavar="AXIS=MM", help="cut away all beyond, such as x=0")
+    draw.add_argument(
+        "-v", "--view", action="append", default=[], help="as for render; repeat for more "
+        "(default: front, top, left and iso)",
+    )  # fmt: skip
+    for sub in (render, draw):
+        sub.add_argument("--section", metavar="AXIS=MM", help="cut away all beyond, such as x=0")
+    draw.add_argument("--scale", help="such as 1:2 (default: the largest standard one to fit A3)")
+    draw.add_argument(
+        "--shade", choices=("none", "iso", "all"), default="iso", help="which views to shade "
+        "(default: iso, meaning those not square on)",
+    )  # fmt: skip
+    draw.add_argument("--hidden", action="store_true", help="show hidden edges, dashed")
+    draw.add_argument("--no-dimensions", action="store_true", help="leave out the overall size")
+    draw.add_argument(
+        "-o", "--out", type=Path, help="a .svg or .png (default: both, as out/drawing/<part>)"
+    )
     render.add_argument("--at", metavar="X,Y,Z", help="look at this point")
     render.add_argument("--size", type=float, help="how many mm to show (default: all of it)")
     render.add_argument("-o", "--out", type=Path, help="default: out/render/<part>.png")
@@ -102,7 +118,7 @@ def run(args: argparse.Namespace) -> None:
         sweep_part(args, overrides)
         return
     params = make_params(module.Params, overrides)
-    if args.command in ("show", "render") and args.assembly:
+    if args.command in ("show", "render", "draw") and args.assembly:
         from cadcode.assembly import build_assembly
 
         preview(args, build_assembly(module, args.assembly, params), file_stem(args.part, params))
@@ -110,7 +126,7 @@ def run(args: argparse.Namespace) -> None:
     part = module.build(params)
     part.label = args.part
 
-    if args.command in ("show", "render"):
+    if args.command in ("show", "render", "draw"):
         preview(args, part, file_stem(args.part, params))
         return
     if args.command == "check":
@@ -135,23 +151,48 @@ def preview(args: argparse.Namespace, shape: Compound, stem: str) -> None:
 
         show(shape, names=[shape.label])
         return
-    from cadcode.render import render
-
     section = None
     if args.section:
         axis, _, at = args.section.partition("=")
         if axis not in ("x", "y", "z") or not at:
             raise ValueError(f"expected a section such as x=0, got {args.section!r}")
         section = (axis, float(at))
+    if args.assembly:
+        stem += f"-{args.assembly.replace(' ', '_')}"
+    out = Path(os.environ.get("CADCODE_OUT", "out"))
+    if args.command == "draw":
+        draw_part(args, shape, section, out / "drawing" / stem)
+        return
+    from cadcode.render import render
+
     look_at = None
     if args.at:
         x, y, z = map(float, args.at.split(","))
         look_at = (x, y, z)
-    if args.assembly:
-        stem += f"-{args.assembly.replace(' ', '_')}"
-    path = args.out or Path(os.environ.get("CADCODE_OUT", "out")) / "render" / f"{stem}.png"
+    path = args.out or out / "render" / f"{stem}.png"
     render(shape, path, tuple(args.view), section, look_at, args.size)
     print(path)
+
+
+def draw_part(
+    args: argparse.Namespace, shape: Compound, section: tuple[str, float] | None, default: Path
+) -> None:
+    from cadcode.drawing import draw, parse_scale, save, scale_name
+
+    svg, scale = draw(
+        shape,
+        tuple(args.view),
+        section,
+        parse_scale(args.scale) if args.scale else None,
+        args.shade,
+        args.hidden,
+        not args.no_dimensions,
+    )
+    print(f"scale {scale_name(scale)}")
+    # Not `with_suffix`, as part names have dots in them.
+    for path in [args.out] if args.out else [Path(f"{default}.svg"), Path(f"{default}.png")]:
+        save(svg, path)
+        print(path)
 
 
 def check_part(args: argparse.Namespace, module: ModuleType, part: Part, params: Any) -> None:

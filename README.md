@@ -15,6 +15,7 @@ uv run cad show examples.l_bracket              # preview (viewer must be runnin
 uv run cad app                                  # tweak and export in the browser
 uv run cad diff examples.l_bracket old.step     # compare a part with another CAD tool's export
 uv run cad render examples.l_bracket            # draw it from several sides, to out/render/
+uv run cad draw examples.l_bracket              # engineering drawing, to out/drawing/
 uv run cad check examples.l_bracket             # check geometry, overhangs and assemblies
 uv run cad sweep examples.l_bracket             # nudge each parameter, to find what breaks it
 ```
@@ -61,6 +62,23 @@ uv run cad render examples.l_bracket --section y=0 --at 0,0,0 --size 20
 `cad check` reports broken geometry, leaky meshes, and parts that collide in an assembly, and fails if it finds any. It also lists overhangs and bridges, which are for you to judge. Use `--up` if the part isn't printed the way it's modeled.
 
 `cad sweep` rebuilds the part with each number 10% and 25% smaller and larger. `rejected` means a validator caught the combination, which is fine. `FAILED` means the part broke: fix the geometry, or reject the values in a validator. Use `-p` for a single parameter, `-x` to leave out a parameter or a whole group, and `-q` to list only failures. To always leave one out, mark it in the part with `NO_SWEEP` from `cadcode.sweep`: `tip_radius: Annotated[float, NO_SWEEP] = Field(default=4)`. That also works on a group, and in parts that reuse the parameters. `-p` still sweeps it. It isn't part of the tests, as it takes a while: they only scale all the numbers together, by 1%.
+
+## Make a drawing
+
+`cad draw` makes an engineering drawing for people, where `cad render` is for inspecting a part. It writes an SVG, and a PNG of it at 300 dpi:
+
+```sh
+uv run cad draw examples.l_bracket
+uv run cad draw examples.l_bracket --section y=0 --scale 1:1
+```
+
+- All views have the same scale and line up in third-angle projection: the top view is above the front, and the left view to its left. `-v` picks the views; each has a fixed place.
+- The scale is the largest standard one that fits on A3, unless you set `--scale`. The SVG is sized in mm, so it prints at that scale.
+- Thick lines are outlines and creases. Thin lines are where one face runs smoothly into the next, meaning the faces are tangent there. That is measured, not guessed: faces built to be tangent are so to within 0.01°.
+- `--hidden` adds hidden edges as dashed lines, `--shade none|iso|all` picks which views are shaded, and `--no-dimensions` leaves out the overall size.
+- `-a`, `--section` and `-s` work as for `cad render`. Cuts are hatched, at a different angle for each part.
+
+The SVG has a transparent background, and switches to light lines for viewers who prefer a dark color scheme. The PNG is always dark on white.
 
 ## Add a part
 

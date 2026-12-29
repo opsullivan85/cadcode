@@ -12,12 +12,13 @@ from cadcode.assembly import COLORS
 from cadcode.shapes import as_part, children_of
 
 type Point = tuple[float, float, float]
+type Vector3 = np.ndarray[Any, Any]
 
 # Where the camera is, from what it looks at.
 VIEWS: dict[str, Point] = {
-    "iso": (1, -1, 0.8),
-    "back": (-1, 1, 0.8),
-    "under": (1, -1, -0.8),
+    "iso": (1, -1, 1),
+    "back": (-1, 1, 1),
+    "under": (1, -1, -1),
     "front": (0, -1, 0),
     "rear": (0, 1, 0),
     "right": (1, 0, 0),
@@ -50,7 +51,7 @@ def cut(shape: Shape[Any], axis: str, at: float) -> Part | None:
     return Part(children=list(kept.solids())) if kept else None
 
 
-def _faces(shape: Shape[Any]) -> pv.PolyData:
+def mesh_faces(shape: Shape[Any]) -> pv.PolyData:
     corners, triangles = shape.tessellate(MESH_TOLERANCE_MM, MESH_ANGLE_RAD)
     faces = np.insert(np.array(triangles), 0, 3, axis=1)  # each starts with its corner count
     return pv.PolyData(np.array([(c.X, c.Y, c.Z) for c in corners]), faces=faces.ravel())
@@ -67,16 +68,36 @@ def _edges(shape: Shape[Any]) -> pv.PolyData:
     return pv.PolyData(np.array(points), lines=lines)
 
 
-def _aim(
-    plotter: Any, view: str, corners: np.ndarray[Any, Any], at: Point | None, size: float | None
-) -> None:
-    """Point the camera, and fit the bounding box unless told what to look at."""
+def parts_of(shape: Shape[Any]) -> list[Shape[Any]]:
+    """The parts of an assembly, or the shape itself if it isn't one."""
+    children = children_of(shape) if isinstance(shape, Compound) else []
+    return [*children] or [shape]
+
+
+def view_axes(view: str) -> tuple[Vector3, Vector3, Vector3]:
+    """Which way is right, up, and out of the page in a view."""
+    if view not in VIEWS:
+        raise ValueError(f"unknown view {view!r}; available: {', '.join(VIEWS)}")
     out = np.array(VIEWS[view], dtype=float)
     out /= np.linalg.norm(out)
     up = np.array((0, 1, 0) if abs(out[2]) > 0.99 else (0, 0, 1), dtype=float)
     across = np.cross(up, out)
     across /= np.linalg.norm(across)
-    above = np.cross(out, across)
+    return across, np.cross(out, across), out
+
+
+def add_faces(plotter: Any, faces: pv.PolyData, color: str, ambient: float = 0) -> None:
+    """Draw a mesh, pushed back a little so that lines on its surface aren't broken up by it."""
+    mapper = plotter.add_mesh(faces, color=color, smooth_shading=True, ambient=ambient).mapper
+    mapper.SetResolveCoincidentTopologyToPolygonOffset()
+    mapper.SetRelativeCoincidentTopologyPolygonOffsetParameters(2, 2)
+
+
+def aim(
+    plotter: Any, view: str, corners: np.ndarray[Any, Any], at: Point | None, size: float | None
+) -> None:
+    """Point the camera, and fit the bounding box unless told what to look at."""
+    across, above, out = view_axes(view)
     flat = corners @ np.array([across, above]).T
     middle = (flat.min(axis=0) + flat.max(axis=0)) / 2
     focus = np.array(at) if at else middle @ np.array([across, above])
@@ -103,30 +124,30 @@ def render(
     `section` cuts away everything beyond a point on an axis. `at` is what to look at, and
     `size` how many mm to show; without them the whole shape fits.
     """
-    if unknown := [v for v in views if v not in VIEWS]:
-        raise ValueError(f"unknown view {unknown[0]!r}; available: {', '.join(VIEWS)}")
-    children = children_of(shape) if isinstance(shape, Compound) else []
-    parts: list[Shape[Any]] = [*children] or [shape]
+    for view in views:
+        view_axes(view)  # fails if there's no such view
+    parts = parts_of(shape)
     views = views or (SECTION_VIEWS[section[0]] if section else DEFAULT_VIEWS)
     drawn: list[tuple[str, str, pv.PolyData, pv.PolyData]] = []
     for index, part in enumerate(parts):
         shown = cut(part, *section) if section else part
         if shown is not None:
             color = COLORS[index % len(COLORS)]
-            drawn.append((part.label, color, _faces(shown), _edges(shown)))
+            drawn.append((part.label, color, mesh_faces(shown), _edges(shown)))
     if not drawn:
         raise ValueError("the section removes everything")
-    box = np.array([bounds for _, _, faces, _ in drawn for bounds in _corners(faces)])
+    box = np.array([bounds for _, _, faces, _ in drawn for bounds in corners_of(faces)])
     columns = min(2, len(views))
     rows = -(-len(views) // columns)
     plotter: Any = pv.Plotter(
         off_screen=True, shape=(rows, columns), window_size=[PANEL_PX * columns, PANEL_PX * rows]
     )
     plotter.set_background("white")
+    plotter.enable_anti_aliasing("ssaa")
     for index, view in enumerate(views):
         plotter.subplot(*divmod(index, columns))
         for _, color, faces, edges in drawn:
-            plotter.add_mesh(faces, color=color, smooth_shading=True)
+            add_faces(plotter, faces, color)
             plotter.add_mesh(edges, color="black", line_width=2)
         plotter.add_text(view, font_size=12, color="black")
         if index == 0 and len(drawn) > 1:
@@ -134,12 +155,12 @@ def render(
             plotter.renderer.add_legend(
                 labels=entries, bcolor="white", size=(0.25, 0.04 * len(entries))
             )
-        _aim(plotter, view, box, at, size)
+        aim(plotter, view, box, at, size)
     path.parent.mkdir(parents=True, exist_ok=True)
     plotter.screenshot(path)
     plotter.close()
 
 
-def _corners(faces: pv.PolyData) -> list[Point]:
+def corners_of(faces: pv.PolyData) -> list[Point]:
     x0, x1, y0, y1, z0, z1 = faces.bounds
     return [(x, y, z) for x in (x0, x1) for y in (y0, y1) for z in (z0, z1)]

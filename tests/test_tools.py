@@ -1,20 +1,35 @@
 """Tests for the helpers that parts are written with."""
 
 import json
+import re
 import subprocess
 import sys
 import zipfile
 from pathlib import Path
 from typing import Annotated, Any
 
+import numpy as np
 import pytest
-from build123d import Box, BuildPart, Compound, Location, Pos, export_brep
+from build123d import (
+    Box,
+    BuildPart,
+    Compound,
+    Cylinder,
+    Location,
+    Plane,
+    Polygon,
+    Pos,
+    export_brep,
+    extrude,
+    fillet,
+)
 from pydantic import Field, ValidationError
 
 from cadcode import app, cli
 from cadcode.assembly import assemble, collisions
 from cadcode.checks import mesh, open_edges, overhangs, problems, stl_triangles
 from cadcode.compare import REFERENCES, Comparison, compare, load_reference
+from cadcode.drawing import chain, draw, merge_straight, parse_scale, save, simplify
 from cadcode.export import MAX_STEM, export, file_stem, params_record
 from cadcode.part import (
     PartParams,
@@ -237,6 +252,90 @@ def test_render_explains_bad_requests(tmp_path: Path) -> None:
         render(Box(1, 1, 1), tmp_path / "x.png", views=("sideways",))
     with pytest.raises(ValueError, match="removes everything"):
         render(Compound(children=[Box(1, 1, 1)]), tmp_path / "x.png", section=("x", -9))
+
+
+def paths_in(svg: str, style: str) -> list[list[tuple[float, float]]]:
+    """The lines drawn in one style, as points in mm of paper."""
+    drawn = "".join(re.findall(rf'<path class="{style}" d="([^"]*)"', svg))
+    return [
+        [(float(x), float(y)) for x, y in (point.split(",") for point in path.split())]
+        for path in drawn.split("M")[1:]
+    ]
+
+
+def test_drawing_lines_up_views_at_one_scale() -> None:
+    svg, scale = draw(Box(10, 20, 30), scale=2, views=("front", "top", "left"), dimensions=False)
+    assert scale == 2
+    points = [point for path in paths_in(svg, "visible") for point in path]
+    xs, ys = sorted({x for x, _ in points}), sorted({-y for _, y in points})
+    # Left view (20 deep), a gap, then the front and top views (10 wide), which share their sides.
+    assert np.diff(xs) == pytest.approx([40, 15, 20])
+    # Front and left views (30 high), a gap, then the top view (20 deep).
+    assert np.diff(ys) == pytest.approx([60, 15, 40])
+
+
+def test_drawing_picks_a_standard_scale() -> None:
+    assert draw(Box(40, 40, 40), shade="none")[1] == 2
+    assert draw(Box(400, 40, 40), shade="none")[1] == 1 / 2
+    assert parse_scale("1:2") == 0.5
+    for bad in ("2", "1:0", "0:1", "a:b", "nan:1"):
+        with pytest.raises(ValueError, match="expected a scale"):
+            parse_scale(bad)
+
+
+def test_drawing_shows_the_overall_size_once_per_axis() -> None:
+    svg, _ = draw(Box(10, 20.5, 30), shade="none")
+    assert sorted(re.findall(r">([\d.]+)</text>", svg)) == ["10", "20.5", "30"]
+
+
+def test_drawing_thins_only_edges_between_tangent_faces() -> None:
+    box = Box(20, 20, 20)
+    rounded = fillet(edge_at(box, (10, 0, 10)), 5)
+    assert len(paths_in(draw(rounded, ("top",), shade="none")[0], "tangent")) == 1
+    # A crease of 2 degrees is slight, but it's there.
+    roof = Plane.XZ * Polygon((-10, 0), (10, 0), (10, 5), (0, 5.175), (-10, 5), align=None)
+    svg, _ = draw(extrude(roof, 10), ("top",), shade="none", scale=1)
+    assert paths_in(svg, "tangent") == []
+    assert len({round(x, 2) for path in paths_in(svg, "visible") for x, _ in path}) == 3
+
+
+def test_drawing_dashes_hidden_edges_when_asked() -> None:
+    tube = Box(20, 20, 20) - Cylinder(5, 20)
+    assert paths_in(draw(tube, ("front",), shade="none")[0], "hidden") == []
+    hidden = paths_in(draw(tube, ("front",), shade="none", hidden=True, scale=1)[0], "hidden")
+    # The hole's sides, and the far edges of the box, straight behind the near ones.
+    assert sorted({x for path in hidden for x, _ in path}) == pytest.approx([0, 5, 15, 20])
+
+
+def test_drawing_hatches_what_a_section_cuts() -> None:
+    shape = Box(10, 10, 10)
+    assert "url(#hatch0)" in draw(shape, ("right",), section=("x", 0), shade="none")[0]
+    assert "url(#hatch0)" not in draw(shape, ("left",), section=("x", 0), shade="none")[0]
+    with pytest.raises(ValueError, match="removes everything"):
+        draw(shape, section=("x", -9))
+
+
+def test_drawing_saves_svg_and_png(tmp_path: Path) -> None:
+    svg, _ = draw(Box(10, 10, 10), ("iso",))
+    assert "data:image/png;base64," in svg  # shaded
+    save(svg, tmp_path / "a.svg")
+    save(svg, tmp_path / "a.png")
+    assert (tmp_path / "a.png").read_bytes().startswith(b"\x89PNG")
+    with pytest.raises(ValueError, match="expected a .svg or .png"):
+        save(svg, tmp_path / "a.pdf")
+
+
+def test_drawn_lines_are_joined_and_simplified() -> None:
+    def line(*points: tuple[float, float]) -> np.ndarray[Any, Any]:
+        return np.array(points, dtype=float)
+
+    [path] = chain([line((0, 0), (1, 0)), line((2, 0), (1, 0)), line((1, 0), (0, 0))])
+    assert len(path) == 3  # the repeated piece is dropped
+    assert len(simplify(path, 0.01)) == 2
+    [loop] = chain([line((0, 0), (1, 0)), line((1, 0), (1, 1)), line((1, 1), (0, 0))])
+    assert loop[0] == pytest.approx(loop[-1])
+    [merged] = merge_straight([line((0, 5), (4, 5)), line((9, 5), (3, 5))], 0.01)
+    assert merged == pytest.approx(line((0, 5), (9, 5)))
 
 
 def test_sweep_nudges_numbers_only() -> None:
